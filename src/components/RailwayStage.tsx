@@ -13,12 +13,12 @@ const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === 
 const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
 interface Lighting { light: number; lamps: boolean }
-interface Look { realistic: boolean; interior: boolean; seat: Seat }
+interface Look { realistic: boolean; interior: boolean; seat: Seat; /** Nothing over the picture but a button to bring the controls back. */ bare: boolean; /** All the controls rather than the main ones. */ more: boolean; /** Cameras, seats, zoom and the rest, over the picture. */ tools: boolean }
 const SEATS: [Seat, string][] = [["driver", "Driver"], ["second", "Second seat"], ["passenger", "Passenger"], ["outside", "Outside"]];
 
 export default function RailwayStage() {
   const [layout, setLayout] = useState<LayoutId>("c");
-  const [look, setLook] = useState<Look>({ realistic: false, interior: true, seat: "driver" });
+  const [look, setLook] = useState<Look>({ realistic: false, interior: true, seat: "driver", bare: false, more: false, tools: false });
   const night = useNight();
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
@@ -56,7 +56,7 @@ export default function RailwayStage() {
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat }, onLook, full, onFull, onLayout }: {
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools }, onLook, full, onFull, onLayout }: {
   layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
   full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void;
 }) {
@@ -75,8 +75,6 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
   const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
-  // In full screen the main controls are always there, and this opens the rest.
-  const [more, setMore] = useState(false);
   const calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
   const current = useRef(0);
@@ -184,33 +182,35 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const sections = Object.entries(plan.sections).map(([id, { points, when }]) => ({ id, path: draw(points), set: !when || live.points[when[0]] === when[1] })).sort((a, b) => Number(a.set) - Number(b.set));
 
   return (
-    <section className="stage" aria-label="Drive the railway" data-full={full}>
+    <section className="stage" aria-label="Drive the railway" data-full={full} data-bare={bare} data-tools={tools}>
       <div className="stage-view">
         <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} style={{ "--dark": 1 - light / 100 } as React.CSSProperties} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
         <div className="looks">
+          <button type="button" aria-expanded={tools} aria-label={tools ? "Fewer view options" : "View options"} onClick={() => onLook({ tools: !tools })}>{tools ? "Less" : "View"}</button>
           <button type="button" aria-pressed={full} onClick={() => onFull(!full)}>{full ? "Close" : "Full screen"}</button>
-          <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>
+          {tools && <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>}
+          {(tools || full || bare) && <button type="button" className="bare" aria-label={bare ? "Show controls" : "Hide controls"} onClick={() => onLook({ bare: !bare })}>{bare ? "Show" : "Hide"}</button>}
         </div>
-        <div className="zoom" role="group" aria-label="Zoom and tilt">
+        {tools && <div className="zoom" role="group" aria-label="Zoom and tilt">
           {view === "board" && <button type="button" aria-pressed={live.above} onClick={() => railway.current?.lookFromAbove(!live.above)}>Top view</button>}
           {view === "cab" && riding !== "outside" && <button type="button" aria-pressed={interior} onClick={() => onLook({ interior: !interior })}>Interior</button>}
           <button type="button" aria-label="Zoom in" onClick={() => railway.current?.zoomBy(1.6)}>+</button>
           <button type="button" aria-label="Zoom out" disabled={live.zoom <= 1} onClick={() => railway.current?.zoomBy(1 / 1.6)}>−</button>
           {live.zoom > 1 && <button type="button" onClick={() => railway.current?.resetZoom()}>Reset</button>}
-        </div>
+        </div>}
         {building && <p className="stage-busy" role="status">Adding the detail…</p>}
-        {view === "cab" && (
+        {tools && view === "cab" && (
           <fieldset className="switch seats"><legend className="sr">Seat</legend>
             {SEATS.filter(([id]) => id !== "passenger" || coaches).map(([id, label]) => <label key={id}><input type="radio" name="seat" checked={riding === id} onChange={() => onLook({ seat: id })} /><span>{label}</span></label>)}
           </fieldset>
         )}
-        <fieldset className="switch views"><legend className="sr">Camera</legend>
+        {tools && <fieldset className="switch views"><legend className="sr">Camera</legend>
           {views.map(([id, label]) => <label key={id}><input type="radio" name="view" checked={view === id} onChange={() => setView(id)} /><span>{label}</span></label>)}
-        </fieldset>
+        </fieldset>}
       </div>
 
-      <div className="box" data-more={more}>
+      <div className="box" data-more={more} data-held={Boolean(waiting || locked)}>
         <svg className="box-diagram" viewBox={diagram.box} data-layout={layout} aria-hidden="true">
           {diagram.extra.map(([name, path]) => <path key={name} className={`d-${name}`} d={path} />)}
           <g className="d-line">
@@ -248,7 +248,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
           <button type="button" onClick={() => onLight({ lamps: !lamps })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
           {plan.levers.map(({ id, name, options }) => <button key={id} type="button" className="points" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
-          {full && <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer" : "All controls"}</button>}
+          <button type="button" className="more" aria-expanded={more} onClick={() => onLook({ more: !more })}>{more ? "Fewer" : "All controls"}</button>
           <button type="button" className="whistle" onClick={blow}>Whistle</button>
           <button type="button" className="stop" onClick={() => drive(power === 0 ? 45 : 0)}>{power === 0 ? "Start" : "Stop"}</button>
         </div>

@@ -23,6 +23,9 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
     finally { await context.close(); }
   }
   const ready = page => page.waitForSelector('canvas[data-ready="true"]', { timeout: 30000 });
+  // Ready, with everything opened: the controls below the picture and the options over it.
+  const options = page => page.getByRole('button', { name: 'View options', exact: true }).click();
+  const opened = async page => { await ready(page); await page.getByRole('button', { name: 'All controls' }).click(); await options(page); };
   const built = async page => { await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector('.stage-busy'), null, { timeout: 60000 }); };
   const mph = page => page.locator('output').innerText().then(parseFloat);
 
@@ -37,7 +40,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.match((await page.evaluate(() => window.played)).join(), /whistle/);
     }),
     await check('Controller works from the keyboard and levers report their state', async page => {
-      await ready(page);
+      await opened(page);
       const controller = page.getByRole('slider', { name: 'Controller' });
       await controller.focus();
       await page.keyboard.press('Home');
@@ -50,7 +53,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await page.getByRole('radio', { name: 'In the cab' }).isChecked(), true);
     }),
     await check('Every train can be picked, on every layout, and the heading follows', async page => {
-      await ready(page);
+      await opened(page);
       const train = page.getByRole('combobox', { name: 'Train' });
       const names = await train.locator('option').allInnerTexts();
       assert.equal(names.length, 7);
@@ -63,7 +66,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       }
     }),
     await check('Two trains each have their own controller, and never share a wagon', async page => {
-      await ready(page);
+      await opened(page);
       await page.getByText('Two trains', { exact: true }).click();
       const controller = page.getByRole('slider', { name: 'Controller' });
       await controller.fill('80');
@@ -88,6 +91,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
     }),
     await check('Zoom works from the buttons and by pinching, without moving the page', async page => {
       await ready(page);
+      await options(page);
       const out = page.getByRole('button', { name: 'Zoom out' }), reset = page.getByRole('button', { name: 'Reset' });
       assert.equal(await out.isDisabled(), true);
       await page.getByRole('button', { name: 'Zoom in' }).click();
@@ -104,7 +108,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await page.evaluate(() => visualViewport.scale), 1);
     }),
     await check('Top view, and lighting that can be changed and follows Day and Night', async page => {
-      await ready(page);
+      await opened(page);
       const top = page.getByRole('button', { name: 'Top view' }), light = page.getByRole('slider', { name: 'Light' }), lamps = page.getByRole('button', { name: /Lamps/ });
       await top.click();
       await page.waitForFunction(() => document.querySelector('.zoom button').getAttribute('aria-pressed') === 'true');
@@ -122,6 +126,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
     }),
     await check('The cab interior and realistic mode turn on and off, and stay on when the layout changes', async page => {
       await ready(page);
+      await options(page);
       const interior = page.getByRole('button', { name: 'Interior' }), realistic = page.getByRole('button', { name: 'Realistic' });
       assert.equal(await interior.count(), 0, 'only offered in the cab');
       await page.getByText('In the cab').click();
@@ -139,7 +144,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await realistic.getAttribute('aria-pressed'), 'false');
     }),
     await check('The cab offers the seats that the train has, and a view from outside', async page => {
-      await ready(page);
+      await opened(page);
       const seat = name => page.getByRole('radio', { name, exact: true }), interior = page.getByRole('button', { name: 'Interior' });
       assert.equal(await seat('Driver').count(), 0, 'only offered in the cab');
       await page.getByText('In the cab').click();
@@ -191,11 +196,44 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
         await page.getByRole('combobox', { name: 'Layout' }).selectOption(leave === 'button' ? 'a' : 'c');
         await ready(page);
         assert.equal(await stage.getAttribute('data-full'), 'true');
+        await button('Fewer').click();
         if (leave === 'button') await page.getByRole('button', { name: 'Close' }).click(); else await page.keyboard.press('Escape');
         await page.waitForFunction(() => document.querySelector('.stage').dataset.full !== 'true');
       }
       await page.waitForTimeout(500);
       assert.equal((await stage.boundingBox()).height, before.height);
+    }),
+    await check('The page starts with the main controls, and opens the rest', async page => {
+      await ready(page);
+      const box = page.locator('.box'), small = (await box.boundingBox()).height;
+      for (const name of ['All controls', 'Whistle', 'Stop']) assert.ok(await box.getByRole('button', { name }).isVisible());
+      assert.ok(await page.getByRole('slider', { name: 'Controller' }).isVisible());
+      assert.equal(await box.getByRole('button', { name: 'Lamps' }).isVisible(), false);
+      assert.ok(small < 200, `${small}px is not small`);
+      assert.deepEqual(await page.locator('.stage-view').locator('button, label').allInnerTexts(), ['View', 'Full screen'], 'little covers the picture');
+      await box.getByRole('button', { name: 'All controls' }).click();
+      assert.ok(await box.getByRole('button', { name: 'Lamps' }).isVisible() && await page.getByRole('combobox', { name: 'Train' }).isVisible());
+      await box.getByRole('button', { name: 'Fewer' }).click();
+      assert.equal((await box.boundingBox()).height, small);
+    }),
+    await check('Hiding the controls leaves the picture, on the page and in full screen', async page => {
+      await ready(page);
+      await options(page);
+      await page.getByText('In the cab').click();
+      const over = page.locator('.views, .seats, .zoom'), box = page.locator('.box'), full = page.getByRole('button', { name: 'Full screen' });
+      const hidden = async () => (await over.evaluateAll(all => all.filter(e => e.checkVisibility()).length)) === 0;
+      await page.getByRole('button', { name: 'Hide controls' }).click();
+      assert.ok(await hidden() && !(await full.isVisible()) && await box.isVisible(), 'on the page the signal box stays below the picture');
+      await page.getByRole('button', { name: 'Show controls' }).click();
+      assert.ok(!(await hidden()));
+      await full.click();
+      await page.getByRole('button', { name: 'Hide controls' }).click();
+      assert.ok(await hidden() && !(await box.isVisible()));
+      await page.waitForTimeout(400);
+      const picture = await page.locator('.stage canvas').boundingBox();
+      assert.equal(picture.height, await page.evaluate(() => innerHeight));
+      await page.getByRole('button', { name: 'Show controls' }).click();
+      assert.ok(!(await hidden()) && await box.isVisible());
     }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);

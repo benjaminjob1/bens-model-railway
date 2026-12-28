@@ -59,6 +59,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .plans { width: fit-content; margin: 1.5rem auto 0; position: relative; z-index: 1; }
 .zoom { position: absolute; right: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: end; }
 .looks { position: absolute; left: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: start; }
+.stage[data-tools="false"] .looks { grid-auto-flow: column; bottom: 1rem; }
 .looks button, .zoom button { min-width: 2.75rem; height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 99px; background: var(--page); }
 .looks button[aria-pressed="true"], .zoom button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
 .zoom button[aria-label] { font-size: 1.5rem; line-height: 1; }
@@ -66,16 +67,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .views, .seats { position: absolute; bottom: 1rem; left: 50%; translate: -50%; } .seats { bottom: 4.5rem; }
 .stage-busy { position: absolute; top: 45%; left: 50%; translate: -50%; padding: .5rem 1rem; border-radius: 99px; background: var(--page); }
 
+/* Hidden controls leave the picture alone, apart from the way back */
+.stage[data-bare="true"] :is(.looks button:not(.bare), .zoom, .views, .seats), .stage[data-bare="true"][data-full="true"] .box { display: none; }
+.stage[data-bare="true"] .looks { bottom: calc(.75rem + env(safe-area-inset-bottom)); } .stage[data-bare="true"] .bare { opacity: .45; } .stage[data-bare="true"] .bare:is(:hover, :focus-visible) { opacity: 1; }
+
 /* Full screen: the railway, with the main controls under it and the rest one tap away */
 html.filled { overflow: hidden; }
 .stage[data-full="true"] { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: linear-gradient(var(--sky, var(--band)), var(--page)); }
 .stage[data-full="true"] .stage-view { flex: 1; min-height: 0; } .stage[data-full="true"] canvas { height: 100%; mask-image: none; touch-action: none; }
-.stage[data-full="true"] :is(.stage-note, .box-diagram, .box-scale), .stage[data-full="true"] .box[data-more="false"] :is(.count, .box-train, .box-layout, .box-light, .box-levers button:not(.more, .whistle, .stop)) { display: none; }
-.stage[data-full="true"] .box { grid-template-columns: minmax(0, 1fr) 24rem; gap: .6rem 2rem; max-height: 65%; overflow-y: auto; padding-block: .6rem calc(.6rem + env(safe-area-inset-bottom)); }
-.stage[data-full="true"] .box-drive { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; } .stage[data-full="true"] .box-drive > * { margin: 0; }
-.stage[data-full="true"] .box-train { flex: 1 1 15rem; } .stage[data-full="true"] .regulator { flex: 1 1 9rem; width: auto; min-width: 0; } .stage[data-full="true"] .box-read span { display: none; }
-.stage[data-full="true"] .box-levers { grid-column: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); } .stage[data-full="true"] .box-levers :is(.more, .whistle, .stop) { grid-column: span 2; order: 2; padding-inline: .3rem; text-align: center; font-weight: 700; }
-.box-layout { flex: 1 1 8rem; }
+.stage[data-full="true"] .stage-note { display: none; }
+.stage[data-full="true"] .box { max-height: 65%; overflow-y: auto; }
+
+.box .box-layout { flex: 1 1 8rem; min-width: 8rem; }
 
 /* Signal box: chocolate and cream, the Great Western's own colours */
 .box { background: var(--choc); color: var(--cream); display: grid; grid-template-columns: 17rem minmax(14rem, 1fr) auto; gap: 1.5rem 2.75rem; align-items: center; padding: 1.25rem max(1.25rem, calc((100% - 72rem) / 2)); --focus: var(--gorse); }
@@ -108,7 +111,7 @@ html.filled { overflow: hidden; }
 .stage-note { padding: 1rem max(1.25rem, calc((100% - 72rem) / 2)); background: var(--page); color: var(--soft); }
 .box-levers { display: grid; grid-template-columns: repeat(6, 3.4rem); gap: .5rem; }
 .box-levers button { grid-column: span 2; } .box-levers .points { grid-column: 1 / -1; } .box-levers[data-many="true"] .points { grid-column: span 3; }
-.box-light { grid-column: 1 / -1; display: flex; align-items: center; gap: .9rem; min-height: 2.75rem; color: var(--cream-soft); } .box-light input { flex: 1; min-width: 0; height: 2.75rem; margin: 0; accent-color: var(--gorse); touch-action: pan-y; } .box-levers .whistle, .box-levers .stop { grid-column: span 3; }
+.box-light { grid-column: 1 / -1; display: flex; align-items: center; gap: .9rem; min-height: 2.75rem; color: var(--cream-soft); } .box-light input { flex: 1; min-width: 0; height: 2.75rem; margin: 0; accent-color: var(--gorse); touch-action: pan-y; }
 .box-levers button { min-height: 3.4rem; padding: .35rem .75rem; text-align: left; line-height: 1.25; background: var(--choc-deep); border: 1px solid var(--choc-line); border-radius: .5rem; }
 .box-levers button:hover { border-color: var(--cream-soft); }
 .box-levers b { display: block; font-weight: 400; color: var(--cream-soft); font-size: .95rem; }
@@ -190,6 +193,15 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
 .events li { display: grid; grid-template-columns: 4rem 1fr; }
 .events b { color: var(--mark); }
 
+/* The main controls alone, on the page until more are asked for. Full screen keeps the same shape for all of them */
+:is(.stage[data-full="true"] .box, .box[data-more="false"]) { grid-template-columns: minmax(0, 1fr) 24rem; gap: .6rem 2rem; padding-block: .6rem calc(.6rem + env(safe-area-inset-bottom)); }
+:is(.stage[data-full="true"] .box, .box[data-more="false"]) :is(.box-diagram, .box-scale), .stage .box[data-more="false"] :is(.count, .box-train, .box-layout, .box-light, .box-levers button:not(.more, .whistle, .stop)) { display: none; }
+:is(.stage[data-full="true"] .box, .box[data-more="false"]) .box-drive { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; } :is(.stage[data-full="true"] .box, .box[data-more="false"]) .box-drive > * { margin: 0; }
+.stage[data-full="true"] .box-train { flex: 1 1 15rem; } :is(.stage[data-full="true"] .box, .box[data-more="false"]) .regulator { flex: 1 1 9rem; width: auto; min-width: 0; }
+:is(.stage[data-full="true"] .box, .box[data-more="false"]) .box-read span { display: none; } :is(.stage[data-full="true"] .box, .box[data-more="false"])[data-held="true"] .box-read { flex: 1 1 100%; } :is(.stage[data-full="true"] .box, .box[data-more="false"])[data-held="true"] .box-read span { display: block; }
+:is(.stage[data-full="true"] .box, .box[data-more="false"]) .box-levers { grid-column: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.box-levers :is(.more, .whistle, .stop) { grid-column: span 2; order: 2; padding-inline: .3rem; text-align: center; font-weight: 700; }
+
 @media (max-width: 68rem) {
   .box { grid-template-columns: 15rem 1fr; }
   .box-levers { grid-column: 1 / -1; grid-template-columns: repeat(6, 1fr); }
@@ -208,7 +220,7 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .views { bottom: .75rem; } .seats { top: .5rem; bottom: auto; } .seats span { padding-inline: .75rem; } .zoom, .looks { bottom: 4.5rem; }
   .box { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .box-diagram { display: none; }
-  .stage[data-full="true"] .box { grid-template-columns: minmax(0, 1fr); }
+  :is(.stage[data-full="true"] .box, .box[data-more="false"]) { grid-template-columns: minmax(0, 1fr); }
   .box-levers button { padding-inline: .6rem; } .box-light { order: 1; }
   .split, .next, .coast .wrap { grid-template-columns: 1fr; }
   .facts div { grid-template-columns: 7.5rem 1fr; }
