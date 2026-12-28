@@ -157,17 +157,15 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await on.count(), 0, 'plain at first');
       await page.evaluate(() => document.getElementById('helston').scrollIntoView({ behavior: 'instant' }));
       await on.waitFor();
-      await page.getByRole('button', { name: 'Choose lines' }).click();
-      const choices = page.getByRole('group', { name: 'Lines', exact: true });
-      await choices.getByRole('button', { name: 'Looe Valley Line' }).click();
+      await page.getByRole('combobox', { name: 'Line on the map' }).selectOption({ label: 'Looe Valley Line' });
       await page.getByRole('button', { name: 'Read about the Looe Valley Line' }).click();
       await page.waitForFunction(() => Math.abs(document.getElementById('looe-valley').getBoundingClientRect().top) < 100, null, { timeout: 8000 });
-      await page.waitForFunction(() => !document.querySelector('.guide-read'), null, { timeout: 8000 });
+      await page.waitForFunction(() => document.querySelector('.guide-read').dataset.off === 'true', null, { timeout: 8000 });
       assert.equal(await on.count(), 1);
     }, { context: { viewport: { width: 1280, height: 800 } } }),
     await check('On a phone a slim strip stands in for the map once it is gone, picks the line, and leads back', async page => {
       await page.goto(URL + '/real-railways');
-      const line = page.getByRole('combobox', { name: 'Line' }), back = page.getByRole('button', { name: 'Back to the full map' });
+      const line = page.getByRole('combobox', { name: 'Line', exact: true }), back = page.getByRole('button', { name: 'Back to the full map' });
       assert.equal(await line.count(), 0);
       await page.locator('.guide-map').scrollIntoViewIfNeeded();
       assert.equal(await line.count(), 0, 'hidden while the full map is in view');
@@ -186,24 +184,29 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       const map = page.locator('.guide-map');
       await map.scrollIntoViewIfNeeded();
       const before = await page.evaluate(() => scrollY);
-      const on = map.locator('.map-line[data-active="true"]'), names = map.getByRole('button', { name: 'Station names' });
-      assert.equal(await on.count() + await map.locator('.map-stop').count(), 0, 'plain at first');
-      await names.click();
-      assert.ok(await map.getByText('Falmouth Docks').isVisible());
-      await names.click();
-      assert.equal(await map.locator('.map-stop').count(), 0);
-      await map.getByRole('button', { name: 'Choose lines' }).click();
-      await map.getByRole('button', { name: 'Looe Valley Line' }).click();
-      await map.getByRole('button', { name: 'Helston branch' }).click();
-      assert.equal(await on.count(), 2);
-      await map.getByRole('button', { name: 'Looe Valley Line' }).click();
+      const on = map.locator('.map-line[data-active="true"]'), line = map.getByRole('combobox', { name: 'Line on the map' });
+      const names = kind => map.locator(`text[data-kind="${kind}"]`).allTextContents();
+      assert.equal(await on.count() + await map.locator('text').count(), 0, 'plain at first');
+      await map.getByRole('button', { name: 'Station names' }).click();
+      const main = await names('station');
+      assert.ok(main.includes('Truro') && !main.includes('Roche'), 'main places only');
+      await line.selectOption({ label: 'Atlantic Coast Line' });
+      assert.deepEqual((await names('station')).sort(), ['Bugle', 'Luxulyan', 'Newquay', 'Par', 'Quintrell Downs', 'Roche', 'St Columb Road'], 'every station on the picked line, and no others');
+      await line.selectOption({ label: 'Helston branch' });
+      await map.getByRole('button', { name: 'Station names' }).click();
+      assert.deepEqual((await names('station')).sort(), ['Gwinear Road', 'Helston'], 'a picked line always has its ends named');
       assert.equal(await on.count(), 1);
+      await line.selectOption({ label: 'All lines' });
+      await map.getByRole('button', { name: 'Line names' }).click();
+      assert.equal((await names('line')).length, 9);
+      await line.selectOption({ label: 'Helston branch' });
+      assert.deepEqual(await names('line'), ['Helston branch']);
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 60, 'stays on the map');
       await map.getByRole('button', { name: 'Read about the Helston branch' }).click();
       await page.waitForFunction(() => Math.abs(document.getElementById('helston').getBoundingClientRect().top - 80) < 3, null, { timeout: 8000 });
       await page.getByRole('button', { name: 'Back to the full map' }).click();
       await page.waitForTimeout(1500);
-      assert.equal(await map.locator('[aria-label="Lines"] [aria-pressed="true"]').innerText(), 'Helston branch');
+      assert.equal(await line.inputValue(), 'helston');
     }),
     await check('Site works when browser storage is blocked', async page => {
       await page.getByRole('button', { name: 'Night' }).click();
