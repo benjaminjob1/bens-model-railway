@@ -23,6 +23,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
     finally { await context.close(); }
   }
   const ready = page => page.waitForSelector('canvas[data-ready="true"]', { timeout: 30000 });
+  const built = async page => { await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector('.stage-busy'), null, { timeout: 60000 }); };
   const mph = page => page.locator('output').innerText().then(parseFloat);
 
   const results = [
@@ -129,13 +130,56 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await interior.getAttribute('aria-pressed'), 'false');
       await realistic.click();
       await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Realistic').getAttribute('aria-pressed') === 'true');
-      await page.waitForTimeout(1500);
+      await built(page);
       await page.getByText('Harbour', { exact: true }).click();
       await ready(page);
       assert.equal(await realistic.getAttribute('aria-pressed'), 'true');
-      await page.waitForTimeout(1500);
+      await built(page);
       await realistic.click();
       assert.equal(await realistic.getAttribute('aria-pressed'), 'false');
+    }),
+    await check('The cab offers the seats that the train has, and a view from outside', async page => {
+      await ready(page);
+      const seat = name => page.getByRole('radio', { name, exact: true }), interior = page.getByRole('button', { name: 'Interior' });
+      assert.equal(await seat('Driver').count(), 0, 'only offered in the cab');
+      await page.getByText('In the cab').click();
+      assert.equal(await seat('Driver').isChecked(), true);
+      for (const name of ['Second seat', 'Passenger', 'Outside']) {
+        await page.getByText(name, { exact: true }).click();
+        assert.equal(await seat(name).isChecked(), true);
+        assert.equal(await interior.count(), name === 'Outside' ? 0 : 1);
+      }
+      await page.getByText('Passenger', { exact: true }).click();
+      const trains = await page.getByRole('combobox', { name: 'Train' }).locator('option').evaluateAll(all => all.map(o => o.value));
+      let without = 0;
+      for (const id of trains) {
+        await page.getByRole('combobox', { name: 'Train' }).selectOption(id);
+        await page.waitForTimeout(400);
+        if (await seat('Passenger').count()) continue;
+        without++;
+        assert.equal(await seat('Driver').isChecked(), true, 'a train without coaches puts you back in the cab');
+      }
+      assert.ok(without > 0 && without < trains.length);
+    }),
+    await check('Full screen fills the window, keeps the controller, and closes', async page => {
+      await ready(page);
+      const stage = page.locator('.stage'), before = await stage.boundingBox();
+      for (const leave of ['button', 'key']) {
+        await page.getByRole('button', { name: 'Full screen' }).click();
+        await page.waitForFunction(() => document.querySelector('.stage').dataset.full === 'true');
+        await page.waitForTimeout(500);
+        const box = await stage.boundingBox(), window = await page.evaluate(() => [innerWidth, innerHeight]);
+        assert.deepEqual([box.x, box.y, box.width, box.height], [0, 0, ...window]);
+        const slider = page.getByRole('slider', { name: /controller/i }).first(), at = await slider.boundingBox();
+        assert.ok(at.y > 0 && at.y + at.height <= window[1], 'the controller is on screen');
+        const speed = await slider.inputValue();
+        await slider.press('ArrowLeft');
+        assert.notEqual(await slider.inputValue(), speed);
+        if (leave === 'button') await page.getByRole('button', { name: 'Close' }).click(); else await page.keyboard.press('Escape');
+        await page.waitForFunction(() => document.querySelector('.stage').dataset.full !== 'true');
+      }
+      await page.waitForTimeout(500);
+      assert.equal((await stage.boundingBox()).height, before.height);
     }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);

@@ -4,6 +4,8 @@ import type { Plan, Pt } from "./network";
 import { HARBOUR, SIGNAL_X, VIADUCT } from "./track";
 
 export type LayoutId = LoftPlanId | "harbour";
+/** Where to ride, in the cab view. */
+export type Seat = "driver" | "second" | "passenger" | "outside";
 export type View = "board" | "lineside" | "cab";
 
 export interface TrainChoice { id: string; name: string; /** Wagons that another train also uses. */ wagons?: string[]; /** Too long to share plan A's storage roads. */ long?: boolean }

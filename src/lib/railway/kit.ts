@@ -4,7 +4,7 @@ import type { Pt } from "./network";
 
 export interface Place { x?: number; y?: number; z?: number; turn?: number; tilt?: number; roll?: number; scale?: number | [number, number, number] }
 
-const matrixOf = (p: Place) => new THREE.Matrix4().compose(
+export const matrixOf = (p: Place) => new THREE.Matrix4().compose(
   new THREE.Vector3(p.x ?? 0, p.y ?? 0, p.z ?? 0),
   new THREE.Quaternion().setFromEuler(new THREE.Euler(p.tilt ?? 0, p.turn ?? 0, p.roll ?? 0, "YXZ")),
   typeof p.scale === "object" ? new THREE.Vector3(...p.scale) : new THREE.Vector3(1, 1, 1).multiplyScalar(p.scale ?? 1),
@@ -12,8 +12,8 @@ const matrixOf = (p: Place) => new THREE.Matrix4().compose(
 
 /** Collects small coloured shapes and turns them into one mesh, so a whole village costs one draw call. */
 export class Kit {
-  private readonly parts: THREE.BufferGeometry[] = [];
-  private frame = new THREE.Matrix4();
+  protected readonly parts: THREE.BufferGeometry[] = [];
+  protected frame = new THREE.Matrix4();
 
   /** Later shapes are placed relative to this position. Several places nest, outermost first. */
   at(...places: Place[]) { this.frame = places.reduce((m, p) => m.multiply(matrixOf(p)), new THREE.Matrix4()); return this; }

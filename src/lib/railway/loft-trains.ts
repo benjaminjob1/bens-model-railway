@@ -7,10 +7,10 @@ import type { Materials, Vehicle } from "./trains";
 
 const DARK = 0x1b1c1e, RED = 0xa3231f, ROD = 0xb9bcbd;
 
-interface Steam { kind: "steam"; length: number; colour: number; driving: number[]; leading?: number[]; wheel: number; boiler: number; cab?: number; band?: number; tank?: "pannier" | "saddle"; deflectors?: boolean; dome?: number }
-interface Coach { kind: "coach"; length: number; lower: number; upper: number; roof: number; line?: number; windows?: number; brake?: boolean }
-interface Wagon { kind: "van" | "tank" | "open"; length: number; colour: number; band?: number; roof?: number; load?: number }
-type Item = Steam | Coach | Wagon | { kind: "tender"; length: number; colour: number } | { kind: "diesel"; length: number };
+export interface Steam { kind: "steam"; length: number; colour: number; driving: number[]; leading?: number[]; wheel: number; boiler: number; cab?: number; band?: number; tank?: "pannier" | "saddle"; deflectors?: boolean; dome?: number }
+export interface Coach { kind: "coach"; length: number; lower: number; upper: number; roof: number; line?: number; windows?: number; brake?: boolean }
+export interface Wagon { kind: "van" | "tank" | "open"; length: number; colour: number; band?: number; roof?: number; load?: number }
+export type Item = Steam | Coach | Wagon | { kind: "tender"; length: number; colour: number } | { kind: "diesel"; length: number };
 
 const profile = (w: number, h: number, r: number) => {
   const s = new THREE.Shape();
@@ -89,7 +89,8 @@ function wagon(k: Kit, c: Wagon) {
   }
 }
 
-function build(item: Item, m: Materials): Vehicle {
+function build(item: Item, m: Materials, name?: string): Vehicle {
+  if (m.fine) return m.fine.train(item, m, name);
   const k = new Kit().at({ scale: 0.1 }), g = new Kit().at({ scale: 0.1 }), group = new THREE.Group();
   let glazed = true;
   if (item.kind === "steam") steam(k, g, item);
@@ -105,7 +106,7 @@ function build(item: Item, m: Materials): Vehicle {
   }
   group.add(k.mesh(m.body));
   if (glazed) group.add(g.mesh(m.glass));
-  return { group, length: item.length / 10, reach: (item.length / 10) * (item.kind === "coach" || item.kind === "diesel" ? 0.34 : 0.28) };
+  return { group, seats: item.kind === "coach", length: item.length / 10, reach: (item.length / 10) * (item.kind === "coach" || item.kind === "diesel" ? 0.34 : 0.28) };
 }
 
 const BLUE_GREY = { kind: "coach", lower: 0x1f4f78, upper: 0xdfe0da, roof: 0x6f7476, line: 0xe9e9e4 } as const;
@@ -147,10 +148,10 @@ const TRAINS: Record<string, { items: Item[]; wagons?: WagonName[] }> = {
   pug: { items: [{ kind: "steam", length: 115, colour: 0x1c1d1f, tank: "saddle", driving: [44, 74], wheel: 8, boiler: 9, cab: 24 }], wagons: ["pratts", "stevenson"] },
 };
 
-export const buildWagon = (name: WagonName, m: Materials) => build(WAGONS[name], m);
+export const buildWagon = (name: WagonName, m: Materials) => build(WAGONS[name], m, name);
 export const wagonsIn = (train: string): WagonName[] => TRAINS[train].wagons ?? [];
 export function locoStyle(train: string): { style: "steam" | "diesel"; colour: number } {
   const [loco] = TRAINS[train].items;
   return loco.kind === "steam" ? { style: "steam", colour: loco.colour } : { style: "diesel", colour: 0x1f4f78 };
 }
-export const buildLoftTrain = (train: string, m: Materials) => [...TRAINS[train].items, ...wagonsIn(train).map((w) => WAGONS[w])].map((item) => build(item, m));
+export const buildLoftTrain = (train: string, m: Materials) => [...TRAINS[train].items.map((item) => build(item, m)), ...wagonsIn(train).map((w) => buildWagon(w, m))];

@@ -1,15 +1,15 @@
 import * as THREE from "three";
+import type { Fine } from "./fine";
 import { Kit, graniteTexture, sweep, type Place } from "./kit";
 import { WATER_Y, creek, field, ground, groundColour, noise, onBoard, random, tunnelHill } from "./landscape";
 import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine } from "./track";
 import type { Pt } from "./network";
-import { surface } from "./surfaces";
 import { wagon, type Materials } from "./trains";
 
 const BASE_Y = -6;
-const CREAM = 0xeadfb8, CHOCOLATE = 0x54291c, SLATE = 0x59636b, STONE = 0xa39c8d;
+const CREAM = 0xeadfb8, CHOCOLATE = 0x54291c, SLATE = 0x59636b, STONE = 0xa39c8d, STONE_WALL = 0xb4a78f;
 
-function landMesh(x0: number, x1: number, height: (x: number, z: number) => number, material: THREE.Material) {
+function landMesh(x0: number, x1: number, height: (x: number, z: number) => number, material: THREE.Material, fine?: Fine) {
   const nx = Math.round((x1 - x0) / 1.6), nz = Math.round((BOARD.z * 2) / 1.6);
   const g = new THREE.PlaneGeometry(x1 - x0, BOARD.z * 2, nx, nz).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, 0);
   const p = g.attributes.position;
@@ -22,6 +22,7 @@ function landMesh(x0: number, x1: number, height: (x: number, z: number) => numb
     c.setRGB(r / 255, gr / 255, b / 255, THREE.SRGBColorSpace).toArray(colours, i * 3);
   }
   g.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+  fine?.land(g, "grass");
   const mesh = new THREE.Mesh(g, material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -51,8 +52,9 @@ function fascia(material: THREE.Material) {
   return new THREE.Mesh(g, material);
 }
 
-export function layTrack(lines: Pt[][], railY: number, scene: THREE.Group) {
-  const bed = new Kit(), rails = new Kit(), plain = { vertexColors: true, roughness: 0.72, side: THREE.DoubleSide };
+export function layTrack(lines: Pt[][], railY: number, scene: THREE.Group, fine?: Fine) {
+  if (fine) return fine.track(lines, railY, scene);
+  const bed = new Kit(), rails = new Kit(), plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide });
   const sleepers: [number, number, number][] = [];
   lines.forEach((points, n) => {
     bed.add(sweep(points, [[-2.7, -0.75], [-1.8, -0.05], [1.8, -0.05], [2.7, -0.75]], railY - 0.36 + n * 0.012), 0x8d877b);
@@ -66,14 +68,14 @@ export function layTrack(lines: Pt[][], railY: number, scene: THREE.Group) {
       if (travelled >= 0.98) { travelled = 0; sleepers.push([bx, bz, Math.atan2(-(bz - az), bx - ax)]); }
     }
   });
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.2, 3), surface(new THREE.MeshStandardMaterial({ roughness: 1 }), "paint"), sleepers.length);
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.2, 3), new THREE.MeshStandardMaterial({ roughness: 1 }), sleepers.length);
   const m = new THREE.Matrix4(), dark = new THREE.Color(0x4b4037);
   sleepers.forEach(([x, z, a], i) => {
     mesh.setMatrixAt(i, m.makeRotationY(a).setPosition(x, railY - 0.36, z));
     mesh.setColorAt(i, dark);
   });
   mesh.receiveShadow = true;
-  scene.add(mesh, bed.mesh(surface(new THREE.MeshStandardMaterial(plain), "ballast")), rails.mesh(surface(new THREE.MeshStandardMaterial(plain), "rail")));
+  scene.add(mesh, bed.mesh(plain), rails.mesh(plain));
 }
 
 function viaduct(granite: THREE.Material) {
@@ -131,8 +133,16 @@ function portals(granite: THREE.Material, rock: THREE.Material) {
   return group;
 }
 
-function cottage(k: Kit, glass: Kit, x: number, z: number, turn: number, wall: number, rand: () => number, tall = false) {
+function cottage(k: Kit, glass: Kit, x: number, z: number, turn: number, wall: number, rand: () => number, tall = false, fine?: Fine) {
   const w = 8 + rand() * 3, d = 6, h = tall ? 7.4 : 5.4, place = { x, y: ground(x, z) - 1.2, z, turn };
+  if (fine) {
+    const at = { ...place, y: place.y + 1.1, scale: 0.1 }, stone = wall === STONE_WALL;
+    k.at(at); glass.at(at);
+    fine.house(k, glass, { length: w * 10, depth: d * 10, height: (h + 3.4) * 10, wall, skin: stone ? "stone" : "render", paint: [0x2f5f73, 0xb23a2a, 0x3d5a3d][Math.floor(rand() * 3)], seed: Math.round(x * 7 + z + 900) });
+    fine.as(k, "stone").box(w * 10 + 3, 14, d * 10 + 3, STONE, { y: -14 });
+    k.at(); glass.at();
+    return;
+  }
   k.at(place).box(w, h + 1.2, d, wall).roof(w + 0.7, 3.2, d + 1, SLATE, { y: h + 1.2 });
   for (const s of [-1, 1]) k.box(1.1, 3.4, 1.3, STONE, { x: s * (w / 2 - 0.7), y: h + 2.2 });
   k.box(1.3, 2.7, 0.2, [0x2f5f73, 0xb23a2a, 0x3d5a3d][Math.floor(rand() * 3)], { y: 1.2, z: d / 2 });
@@ -141,18 +151,24 @@ function cottage(k: Kit, glass: Kit, x: number, z: number, turn: number, wall: n
   k.at(); glass.at();
 }
 
-function station(k: Kit, glass: Kit) {
+function station(k: Kit, glass: Kit, globes: Kit, fine?: Fine) {
   const y = TRACK_Y - 0.6, deck = 1.5;
   k.box(92, deck, 7, STONE, { y, z: -56.8 }).box(92, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -53.7 });
   k.box(74, deck, 8, STONE, { y, z: -42 }).box(74, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -45.6 }).box(74, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -38.4 });
   const top = y + deck;
   // Main building behind platform 1.
   k.at({ x: -8, y: top, z: -59.6 });
-  k.box(30, 6.4, 5.4, 0xb4a78f).roof(31.4, 3.4, 6.8, SLATE, { y: 6.4 });
+  if (fine) {
+    const place = { x: -8, y: top, z: -59.6, scale: 0.1 };
+    k.at(place); glass.at(place);
+    fine.house(k, glass, { length: 300, depth: 54, height: 102, wall: STONE_WALL, skin: "stone", paint: CHOCOLATE, seed: 4 });
+  } else {
+    k.box(30, 6.4, 5.4, 0xb4a78f).roof(31.4, 3.4, 6.8, SLATE, { y: 6.4 });
   for (const x of [-11, 0, 11]) k.box(1.6, 4, 1.4, 0x9a5a3c, { x, y: 7.6 });
   for (const x of [-9, 1.5, 9]) k.box(1.7, 3.6, 0.2, CHOCOLATE, { x, z: 2.7 });
   glass.at({ x: -8, y: top, z: -59.6 });
   for (const x of [-12.5, -6, -3, 4.5, 6.4, 12]) glass.box(1.5, 2, 0.16, 0xffffff, { x, y: 1.8, z: 2.72 });
+  }
   // Canopies in chocolate and cream.
   k.at({ x: -8, y: top, z: -55.4 }).box(26, 0.35, 4.4, CREAM, { y: 5 }).box(26, 0.8, 0.2, CHOCOLATE, { y: 4.4, z: 2.2 });
   for (let x = -12; x <= 12; x += 6) k.tube(0.16, 0.16, 5, CHOCOLATE, { x, z: 1.5 }, 8);
@@ -165,17 +181,21 @@ function station(k: Kit, glass: Kit) {
   k.box(2.6, 0.4, 22, CREAM, { y: 8, z: -49 });
   for (const x of [-1.3, 1.3]) k.box(0.2, 1.8, 22, CHOCOLATE, { x, y: 8.2, z: -49 });
   for (const z of [-58, -41]) for (const x of [-1.1, 1.1]) k.box(0.4, 8, 0.4, CREAM, { x, z });
-  for (const z of [-58, -41]) for (let i = 0; i < 9; i++) k.box(1.1, 0.9, 2.4, STONE, { x: 1.8 + i, y: 7.4 - i * 0.92, z });
+  for (const z of [-58, -41]) {
+    for (let i = 0; i < 9; i++) k.box(1.1, 0.2, 2.4, STONE, { x: 1.8 + i, y: 7.6 - i * 0.92, z });
+    for (const s of [-1.2, 1.2]) k.box(12.6, 1.1, 0.2, CHOCOLATE, { x: 6, y: 3.5, z: z + s, roll: -0.74 }).box(12.2, 0.16, 0.16, CREAM, { x: 6, y: 5.6, z: z + s, roll: -0.74 });
+  }
   // Lamps, seats, passengers.
   k.at(); glass.at();
   const rand = random(11), coats = [0xb23a2a, 0x2f5f73, 0xe0b23a, 0x4b5a3d, 0x6c4a6e, 0x30343a];
   for (let x = -40; x <= 42; x += 13.5) for (const z of [-58.6, -42]) {
     if (z === -42 && (Math.abs(x) > 34 || Math.abs(x - 2) < 12)) continue;
     k.tube(0.12, 0.18, 4.6, 0x24483a, { x, y: top, z }, 8);
-    glass.add(new THREE.SphereGeometry(0.42, 10, 8), 0xffffff, { x, y: top + 4.8, z });
+    globes.add(new THREE.SphereGeometry(0.42, 18, 12), 0xffffff, { x, y: top + 4.8, z });
   }
   for (let i = 0; i < 26; i++) {
     const x = -42 + rand() * 80, z = i % 2 ? -55.2 : -40.2, c = coats[Math.floor(rand() * coats.length)];
+    if (fine) { fine.person(k, x, top, z, c, rand); continue; }
     k.tube(0.26, 0.4, 1.7, c, { x, y: top, z }, 8).add(new THREE.SphereGeometry(0.26, 8, 6), 0xd9a989, { x, y: top + 1.95, z });
   }
   // Goods yard inside the loop.
@@ -215,7 +235,7 @@ function harbour(k: Kit) {
   boat(14, 60, 0.4, 0x2f5f73, 0.9, false);
 }
 
-function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => boolean) {
+function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => boolean, fine?: Fine) {
   const rand = random(42);
   const spots: { x: number; y: number; z: number; s: number; tint: number }[][] = [[], []];
   const height = (x: number, z: number) => (x < TUNNEL_X ? tunnelHill(x, z) : ground(x, z));
@@ -238,15 +258,15 @@ function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => 
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const greens = [new THREE.Color(0x4d7034), new THREE.Color(0x85994a)], yellow = new THREE.Color(0xf0bf22);
   [tree, bush].forEach((kit, n) => {
-    const source = kit.mesh(material), mesh = new THREE.InstancedMesh(source.geometry, material, spots[n].length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
-    spots[n].forEach((p, i) => {
-      m.compose(new THREE.Vector3(p.x, p.y - 0.3, p.z), q.setFromAxisAngle(up, p.tint * 9), new THREE.Vector3(p.s, p.s * (0.9 + p.tint * 0.1), p.s));
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, p.tint === 2 ? yellow : c.lerpColors(greens[0], greens[1], p.tint).multiplyScalar(n ? 0.8 : 1));
+    const places: THREE.Matrix4[] = [], tints: THREE.Color[] = [], q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
+    spots[n].forEach((p) => {
+      places.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y - 0.3, p.z), q.setFromAxisAngle(up, p.tint * 9), new THREE.Vector3(p.s, p.s * (0.9 + p.tint * 0.1), p.s)));
+      tints.push(p.tint === 2 ? yellow : c.lerpColors(greens[0], greens[1], p.tint).multiplyScalar(n ? 0.8 : 1).clone());
     });
+    if (fine) return void scene.add(fine.plant(n ? "bush" : "wood", places, tints));
+    const source = kit.mesh(material), mesh = new THREE.InstancedMesh(source.geometry, material, places.length);
+    places.forEach((p, i) => { mesh.setMatrixAt(i, p); mesh.setColorAt(i, tints[i]); });
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData.leaves = n ? { size: 0.9, density: 1.1 } : { size: 1.6, density: 0.8 };
     scene.add(mesh);
   });
 }
@@ -254,10 +274,10 @@ function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => 
 export interface Signal { group: THREE.Group; arm: THREE.Object3D; lamp: THREE.MeshStandardMaterial }
 
 /** A lower-quadrant signal, for trains running towards -x before it is turned. */
-export function buildSignal(kit: Kit, paint: THREE.Material, place: Place): Signal {
+export function buildSignal(kit: Kit, paint: THREE.Material, place: Place, fine?: Fine): Signal {
   kit.at(place).box(0.42, 13.5, 0.42, 0xf3efe2).tube(0.05, 0.3, 0.9, 0xb5281c, { y: 13.5 }, 8).at();
   const group = new THREE.Group(), arm = new THREE.Group();
-  arm.add(new Kit().box(0.16, 1, 4, 0xc8321f, { y: -0.5, z: 2 }).box(0.18, 1, 0.5, 0xffffff, { y: -0.5, z: 3 }).mesh(paint));
+  arm.add((fine?.kit() ?? new Kit()).box(0.16, 1, 4, 0xc8321f, { y: -0.5, z: 2 }).box(0.18, 1, 0.5, 0xffffff, { y: -0.5, z: 3 }).mesh(paint));
   arm.position.set(0.35, 11.8, 0);
   const lamp = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xff2a12, emissiveIntensity: 2 });
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), lamp);
@@ -277,29 +297,33 @@ export function treeModel() {
 }
 
 export function buildScenery(m: Materials) {
-  const group = new THREE.Group(), paint = new Kit(), glass = new Kit();
-  const land = surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), "ground");
-  const granite = surface(new THREE.MeshStandardMaterial({ map: graniteTexture(), roughness: 0.95, side: THREE.DoubleSide }), "stone");
-  group.add(landMesh(TUNNEL_X, BOARD.x, ground, land), landMesh(-BOARD.x, TUNNEL_X, tunnelHill, land));
+  const { fine } = m, group = new THREE.Group(), paint = fine?.kit() ?? new Kit(), glass = fine?.kit() ?? new Kit();
+  const land = fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+  const granite = new THREE.MeshStandardMaterial({ map: fine ? null : graniteTexture(), roughness: 0.95, side: THREE.DoubleSide });
+  group.add(landMesh(TUNNEL_X, BOARD.x, ground, land, fine), landMesh(-BOARD.x, TUNNEL_X, tunnelHill, land, fine));
   group.add(fascia(new THREE.MeshStandardMaterial({ color: 0x40595a, roughness: 0.8, side: THREE.DoubleSide })));
-  group.add(viaduct(granite), portals(granite, new THREE.MeshStandardMaterial({ color: 0x77725f, roughness: 1, side: THREE.DoubleSide })));
+  const arches = viaduct(granite), tunnel = portals(granite, new THREE.MeshStandardMaterial({ color: 0x77725f, roughness: 1, side: THREE.DoubleSide }));
+  if (fine) { fine.reskin(arches, "stone", 0xa09885); fine.reskin(tunnel, "stone", 0x8d8674); }
+  group.add(arches, tunnel);
 
   const water = new THREE.Mesh(new THREE.PlaneGeometry(100, 90).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2f7f86, roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.9 }));
+  if (fine) fine.reskin(water, "water", 0x2a6468);
   water.position.set(24, WATER_Y, BOARD.z - 45);
   water.receiveShadow = true;
   group.add(water);
 
-  layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, group);
-  station(paint, glass);
+  layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, group, fine);
+  const globes = new Kit();
+  station(paint, glass, globes, fine);
   engineHouse(paint, glass);
   harbour(paint);
 
-  const rand = random(5), walls = [0xf4f0e4, 0xf1e3c4, 0xf4f0e4, 0xdfe7e6, 0xefd6c4, 0xb4a78f];
+  const rand = random(5), walls = [0xf4f0e4, 0xf1e3c4, 0xf4f0e4, 0xdfe7e6, 0xefd6c4, STONE_WALL];
   const homes: [number, number, number][] = [
     [-14, 6, 0.3], [-3, 4, 0.1], [-24, 11, 0.5], [-12, 19, 0.5], [-21, 25, 0.8], [-34, 17, 0.2], [-33, 30, 0.6], [-46, 24, 0.2], [-45, 8, -0.1], [-27, -3, 0.2],
     [58, 14, -0.5], [62, 25, -0.7], [56, 2, -0.2], [68, 7, -0.4], [73, 18, -0.6], [70, 32, -0.3],
   ];
-  homes.forEach(([x, z, turn], i) => cottage(paint, glass, x, z, turn, walls[i % walls.length], rand, i % 4 === 1));
+  homes.forEach(([x, z, turn], i) => cottage(paint, glass, x, z, turn, walls[i % walls.length], rand, i % 4 === 1, fine));
   // Chapel, because every Cornish village has one.
   paint.at({ x: -56, y: ground(-56, 14) - 1.2, z: 14, turn: 0.2 }).box(8, 9, 13, 0xb4a78f).at({ x: -56, y: ground(-56, 14) + 7.8, z: 14, turn: 0.2 + Math.PI / 2 }).roof(13.8, 5, 9, SLATE).at();
 
@@ -309,9 +333,9 @@ export function buildScenery(m: Materials) {
   // Telegraph poles beside the front line.
   for (const x of [-84, -64, -44, 96]) paint.tube(0.13, 0.18, 9, 0x5a4634, { x, y: ground(x, 57) - 0.5, z: 57 }, 6).box(0.2, 0.25, 2.4, 0x5a4634, { x, y: ground(x, 57) + 7.4, z: 57 });
 
-  const signal = buildSignal(paint, m.paint, { x: SIGNAL_X, y: TRACK_Y - 1, z: 55.2 });
-  group.add(signal.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
+  const signal = buildSignal(paint, m.paint, { x: SIGNAL_X, y: TRACK_Y - 1, z: 55.2 }, fine);
+  group.add(signal.group, paint.mesh(m.paint), glass.mesh(m.glass, false), globes.mesh(m.globe, false));
 
-  plants(group, taken);
+  plants(group, taken, fine);
   return { group, signals: [signal] };
 }

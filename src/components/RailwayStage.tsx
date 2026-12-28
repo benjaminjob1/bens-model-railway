@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Frame, Railway } from "@/lib/railway/engine";
-import { LAYOUTS, canPair, type LayoutId, type TrainChoice, type View } from "@/lib/railway/layouts";
+import { LAYOUTS, canPair, type LayoutId, type Seat, type TrainChoice, type View } from "@/lib/railway/layouts";
 import type { Option, Pt, Waiting } from "@/lib/railway/network";
 import { usePreference, writePreference } from "@/lib/preferences";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
@@ -13,11 +13,12 @@ const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === 
 const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
 interface Lighting { light: number; lamps: boolean }
-interface Look { realistic: boolean; interior: boolean }
+interface Look { realistic: boolean; interior: boolean; seat: Seat }
+const SEATS: [Seat, string][] = [["driver", "Driver"], ["second", "Second seat"], ["passenger", "Passenger"], ["outside", "Outside"]];
 
 export default function RailwayStage() {
   const [layout, setLayout] = useState<LayoutId>("c");
-  const [look, setLook] = useState<Look>({ realistic: false, interior: true });
+  const [look, setLook] = useState<Look>({ realistic: false, interior: true, seat: "driver" });
   const night = useNight();
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
@@ -37,10 +38,11 @@ export default function RailwayStage() {
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior }, onLook }: {
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat }, onLook }: {
   layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
 }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
+  const stage = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
   const marks = useRef<SVGGElement>(null);
@@ -53,7 +55,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const [driving, setDriving] = useState(0);
   const [clear, setClear] = useState(true);
   const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
-  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; zoom: number; above: boolean }>({ points: levers, waiting: [], zoom: 1, above: false });
+  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
   const calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
@@ -77,8 +79,8 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
       const mph = `${Math.round(f.trains[current.current]?.mph ?? 0)} mph`;
       if (speedText.current && speedText.current.textContent !== mph) speedText.current.textContent = mph;
       if (engineSound.current) engineSound.current.volume = Math.min(0.35, Math.max(...f.trains.map((t) => t.mph)) / 160);
-      const waiting = f.trains.map((t) => t.waiting);
-      setLive((old) => (JSON.stringify([old.points, old.waiting, old.zoom, old.above]) === JSON.stringify([f.points, waiting, f.zoom, f.above]) ? old : { points: { ...f.points }, waiting, zoom: f.zoom, above: f.above }));
+      const waiting = f.trains.map((t) => t.waiting), coaches = f.trains.map((t) => t.coaches);
+      setLive((old) => (JSON.stringify([old.points, old.waiting, old.coaches, old.zoom, old.above]) === JSON.stringify([f.points, waiting, coaches, f.zoom, f.above]) ? old : { points: { ...f.points }, waiting, coaches, zoom: f.zoom, above: f.above }));
     };
     import("@/lib/railway/engine").then(({ Railway }) => {
       if (gone || !canvas.current) return;
@@ -100,9 +102,22 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     r.setView(view);
     r.calm = calm;
     r.interior = interior;
-  }, [status, running, throttles, parked, driving, clear, levers, view, calm, interior]);
+    r.setSeat(seat);
+  }, [status, running, throttles, parked, driving, clear, levers, view, calm, interior, seat]);
   useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
-  useEffect(() => { if (status === "ready") railway.current?.setRealistic(realistic); }, [status, realistic]);
+  // Building the detailed railway takes a moment, so say so before it starts.
+  const [building, setBuilding] = useState(false);
+  useEffect(() => {
+    if (status !== "ready") return;
+    let gone = false;
+    const t = setTimeout(async () => {
+      setBuilding(realistic);
+      await new Promise((done) => setTimeout(done, 40));
+      if (!gone) await railway.current?.setRealistic(realistic).catch(() => {});
+      if (!gone) setBuilding(false);
+    });
+    return () => { gone = true; clearTimeout(t); };
+  }, [status, realistic]);
 
   // At the end of the line a train rests, then comes back the way it went.
   const ended = live.waiting.map((w) => w === "end").join();
@@ -125,6 +140,23 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     return () => { window.removeEventListener("pointerdown", play); a.pause(); engineSound.current = null; };
   }, [sound, status]);
 
+  // Fills the window by itself, because iPhones only let videos go full screen. Elsewhere the browser's own bars go too.
+  const [full, setFull] = useState(false);
+  const fill = (on: boolean) => {
+    setFull(on);
+    if (on) stage.current?.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
+  useEffect(() => {
+    if (!full) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") fill(false); };
+    const changed = () => { if (!document.fullscreenElement) setFull(false); };
+    document.documentElement.classList.add("filled");
+    window.addEventListener("keydown", key);
+    document.addEventListener("fullscreenchange", changed);
+    return () => { document.documentElement.classList.remove("filled"); window.removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", changed); };
+  }, [full]);
+
   const blow = () => {
     whistle.current ??= new Audio("/sounds/whistle.mp3");
     whistle.current.volume = 0.45;
@@ -143,23 +175,33 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     setRunning([first.id, partner(first)!.id]);
   };
 
+  const coaches = live.coaches[driving] ?? false, riding = seat === "passenger" && !coaches ? "driver" : seat;
   const waiting = live.waiting[driving], locked = plan.levers.some(({ id }) => levers[id] !== live.points[id]);
   const message = waiting ? WAITING[waiting] : locked ? "Points locked until the train is clear" : power === 0 ? "Stopped" : power < 0 ? "Running in reverse" : "Line clear";
   const sections = Object.entries(plan.sections).map(([id, { points, when }]) => ({ id, path: draw(points), set: !when || live.points[when[0]] === when[1] })).sort((a, b) => Number(a.set) - Number(b.set));
 
   return (
-    <section className="stage" aria-label="Drive the railway">
+    <section className="stage" aria-label="Drive the railway" ref={stage} data-full={full}>
       <div className="stage-view">
         <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} style={{ "--dark": 1 - light / 100 } as React.CSSProperties} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
-        <button type="button" className="realistic" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>
+        <div className="looks">
+          <button type="button" aria-pressed={full} onClick={() => fill(!full)}>{full ? "Close" : "Full screen"}</button>
+          <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>
+        </div>
         <div className="zoom" role="group" aria-label="Zoom and tilt">
           {view === "board" && <button type="button" aria-pressed={live.above} onClick={() => railway.current?.lookFromAbove(!live.above)}>Top view</button>}
-          {view === "cab" && <button type="button" aria-pressed={interior} onClick={() => onLook({ interior: !interior })}>Interior</button>}
+          {view === "cab" && riding !== "outside" && <button type="button" aria-pressed={interior} onClick={() => onLook({ interior: !interior })}>Interior</button>}
           <button type="button" aria-label="Zoom in" onClick={() => railway.current?.zoomBy(1.6)}>+</button>
           <button type="button" aria-label="Zoom out" disabled={live.zoom <= 1} onClick={() => railway.current?.zoomBy(1 / 1.6)}>−</button>
           {live.zoom > 1 && <button type="button" onClick={() => railway.current?.resetZoom()}>Reset</button>}
         </div>
+        {building && <p className="stage-busy" role="status">Adding the detail…</p>}
+        {view === "cab" && (
+          <fieldset className="switch seats"><legend className="sr">Seat</legend>
+            {SEATS.filter(([id]) => id !== "passenger" || coaches).map(([id, label]) => <label key={id}><input type="radio" name="seat" checked={riding === id} onChange={() => onLook({ seat: id })} /><span>{label}</span></label>)}
+          </fieldset>
+        )}
         <fieldset className="switch views"><legend className="sr">Camera</legend>
           {views.map(([id, label]) => <label key={id}><input type="radio" name="view" checked={view === id} onChange={() => setView(id)} /><span>{label}</span></label>)}
         </fieldset>

@@ -1,21 +1,20 @@
 import * as THREE from "three";
-import { LAYOUTS, type LayoutId, type View } from "./layouts";
+import { LAYOUTS, type LayoutId, type Seat, type View } from "./layouts";
 import { Network, scaleMph, type Option, type Pt, type Run, type Waiting } from "./network";
 import type { Materials, Vehicle } from "./trains";
-import { CabInterior } from "./cab";
+import { CabInterior, SECOND_SEAT, cabKey, type CabStyle } from "./cab";
 import type { Realism } from "./realism";
-import { surface } from "./surfaces";
 import { createWorld, type World } from "./worlds";
 
 export interface Frame {
-  trains: { mph: number; waiting: Waiting; vehicles: Pt[] }[];
+  trains: { mph: number; waiting: Waiting; vehicles: Pt[]; /** Whether anyone can ride in it. */ coaches: boolean }[];
   points: Record<string, Option>;
   zoom: number;
   /** Looking straight down. */
   above: boolean;
 }
 
-interface Train { kind: string; vehicles: Vehicle[]; run: Run; ahead: THREE.Vector3; headlight: THREE.SpotLight; puffGap: number }
+interface Train { kind: string; vehicles: Vehicle[]; run: Run; ahead: THREE.Vector3; headlight: THREE.SpotLight; puffGap: number; /** Distance run, which turns the wheels. */ gone: number }
 
 export const MAX_ZOOM = 6;
 /** Camera heights as angles above the board: almost level, and all but straight down. */
@@ -37,8 +36,9 @@ export class Railway {
   private readonly sun = new THREE.DirectionalLight(0xfff1d6, 3.1);
   private readonly sky = new THREE.HemisphereLight(0xdcecf4, 0x8a8a5c, 1.7);
   private readonly lamps: THREE.PointLight[] = [];
-  private readonly materials: Materials;
-  private readonly world: World;
+  private readonly plain: Materials;
+  private materials: Materials;
+  private world: World;
   private readonly puffs: { sprite: THREE.Sprite; age: number }[] = [];
   private readonly network: Network;
   private readonly observer: ResizeObserver;
@@ -50,7 +50,7 @@ export class Railway {
   private glance = 0;
   private realistic = false;
   /** Pixels drawn for each one shown in the realistic mode, and the time a frame has been taking. */
-  private sharpness = 1.5;
+  private sharpness = 2;
   private pace = 0.016;
   private light = 1;
   private lampsOn = false;
@@ -80,8 +80,11 @@ export class Railway {
 
   /** The train being driven, which the cameras follow. */
   driving = 0;
-  /** Whether the inside of the cab shows round the view from it. */
+  /** Whether the inside of the cab or coach shows round the view from it. */
   interior = true;
+  seat: Seat = "driver";
+  /** Which way is towards the middle of the layout, as seen from the train. */
+  private inward = 0;
   calm = false;
 
   constructor(private readonly layout: LayoutId, trains: string[], private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void) {
@@ -89,10 +92,11 @@ export class Railway {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.materials = {
-      paint: surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide }), "paint"),
-      body: surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide }), "body"),
-      glass: new THREE.MeshStandardMaterial({ color: 0x2c3a42, roughness: 0.2, metalness: 0.2, emissive: 0xffc56a, emissiveIntensity: 0 }),
+    const paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide });
+    const glass = new THREE.MeshStandardMaterial({ color: 0x2c3a42, roughness: 0.2, metalness: 0.2, emissive: 0xffc56a, emissiveIntensity: 0 });
+    this.plain = this.materials = {
+      paint, body: paint,
+      glass, globe: new THREE.MeshStandardMaterial({ color: 0xf6efdc, roughness: 0.4, emissive: 0xffc56a, emissiveIntensity: 0 }),
     };
     const world = this.world = createWorld(layout, this.materials);
     this.network = new Network(LAYOUTS[layout].plan);
@@ -143,12 +147,13 @@ export class Railway {
   setLever(id: string, option: Option) { this.network.wanted[id] = option; }
   setSignal(clear: boolean) { this.network.signalClear = clear; }
   setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
+  setSeat(seat: Seat) { if (seat !== this.seat) { this.seat = seat; this.glance = 0; this.inward = 0; this.resetZoom(); } }
   setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; this.glance = 0; } }
 
   /** Puts these trains on the track. One train swapped for another carries on from the same place; two start again from the station. */
-  setTrains(kinds: string[]) {
+  setTrains(kinds: string[], rebuild = false) {
     const { network, world } = this, old = this.trains;
-    if (kinds.join() === old.map((t) => t.kind).join()) return;
+    if (!rebuild && kinds.join() === old.map((t) => t.kind).join()) return;
     old.forEach((t) => {
       this.scene.remove(t.headlight, t.headlight.target);
       t.headlight.dispose();
@@ -158,14 +163,15 @@ export class Railway {
       });
     });
     const built = kinds.map((kind) => world.buildTrain(kind)), lengths = built.map((b) => b.reduce((n, v) => n + v.length, 0));
-    if (kinds.length === 1 && old.length === 1) network.resize(network.runs[0], lengths[0]);
+    if (rebuild) kinds.forEach((_, i) => { if (Math.abs(lengths[i] - old[i].vehicles.reduce((n, v) => n + v.length, 0)) > 0.1) network.resize(network.runs[i], lengths[i]); });
+    else if (kinds.length === 1 && old.length === 1) network.resize(network.runs[0], lengths[0]);
     else network.place(lengths);
     world.arrange?.(kinds);
     this.trains = built.map((vehicles, i) => {
       const headlight = new THREE.SpotLight(0xffe3a8, 0, 90, 0.5, 0.7, 1.1), run = network.runs[i];
       run.throttle = old[i]?.run.throttle ?? 0;
       this.scene.add(headlight, headlight.target, ...vehicles.map((v) => v.group));
-      return { kind: kinds[i], vehicles, run, ahead: new THREE.Vector3(1, 0, 0), headlight, puffGap: 0 };
+      return { kind: kinds[i], vehicles, run, ahead: new THREE.Vector3(1, 0, 0), headlight, puffGap: 0, gone: 0 };
     });
     this.setLight(this.light, this.lampsOn);
   }
@@ -207,7 +213,9 @@ export class Railway {
     if (this.realistic) this.sun.intensity *= 1.15;
     this.scene.environmentIntensity = 0.06 + light * 0.2;
     this.sun.position.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
-    this.materials.glass.emissiveIntensity = lampsOn ? 1.5 : 0;
+    // Detailed glass is clear, so only a little of the light inside catches it.
+    this.materials.glass.emissiveIntensity = lampsOn ? (this.materials.fine ? 0.7 : 1.5) : 0;
+    this.materials.globe.emissiveIntensity = lampsOn ? 1.5 : 0;
     this.lamps.forEach((l) => { l.intensity = lampsOn ? l.userData.power : 0; });
     this.trains.forEach((t) => { t.headlight.intensity = lampsOn ? this.world.headlight : 0; });
   }
@@ -218,10 +226,22 @@ export class Railway {
     if (on && !this.realism) {
       const { Realism } = await import("./realism");
       if (this.gone) return;
-      this.realism ??= new Realism(this.renderer, this.scene, this.camera, this.world.detail?.());
+      this.realism ??= new Realism(this.renderer, this.scene, this.camera);
     }
+    const materials = this.realistic ? this.realism!.materials : this.plain;
+    if (materials === this.materials) return;
+    // The whole railway is built again from the other set of models, and the trains carry on from where they were.
+    this.materials = materials;
+    this.scene.remove(this.world.group);
+    this.world.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.world = createWorld(this.layout, materials);
+    this.scene.add(this.world.group);
+    this.setTrains(this.trains.map((t) => t.kind), true);
     this.realism?.show(this.realistic);
-    this.sun.shadow.radius = this.realistic ? 2.5 : 1;
+    this.sun.shadow.radius = this.realistic ? 2 : 1;
+    this.sun.shadow.mapSize.setScalar(this.realistic ? 4096 : 2048);
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
     this.setLight(this.light, this.lampsOn);
     this.resize();
   }
@@ -269,7 +289,10 @@ export class Railway {
       this.zoomAt(now.gap / this.pinch.gap, middle);
       this.pinch = now;
     } else if (board && this.zoom > 1 && !e.shiftKey) this.slide(from, to);
-    else if (this.viewing === "cab") this.glance = THREE.MathUtils.clamp(this.glance + ((to.x - from.x) / this.canvas.clientWidth) * 2, -1.7, 1.7);
+    else if (this.viewing === "cab") {
+      const free = this.seat === "outside" ? Math.PI : 1.9;
+      this.glance = THREE.MathUtils.clamp(this.glance + ((to.x - from.x) / this.canvas.clientWidth) * (this.seat === "outside" ? -3.4 : 2), -free, free);
+    }
     else if (board) this.turnBy(-((to.x - from.x) / this.canvas.clientWidth) * 3.2, e.pointerType === "touch" ? 0 : ((to.y - from.y) / this.canvas.clientHeight) * 2.4);
   };
   private readonly onUp = (e: PointerEvent) => { this.fingers.delete(e.pointerId); this.pinch = this.spread(); };
@@ -331,7 +354,7 @@ export class Railway {
       this.pace += ((this.last ? dt : 0.016) - this.pace) * 0.04;
       // Slower machines get a softer picture rather than a jerky one.
       if (this.pace > 0.036 && this.sharpness > 0.7) { this.sharpness -= 0.25; this.pace = 0.02; this.resize(); }
-      this.realism.render();
+      this.realism.render(this.viewing !== "cab" || this.riding === "outside");
     }
     else this.renderer.render(this.scene, this.camera);
   };
@@ -340,6 +363,7 @@ export class Railway {
   advance(dt: number) {
     const { network, world } = this, { railY } = world, { plan } = LAYOUTS[this.layout];
     network.advance(dt);
+    this.trains.forEach((t) => { t.gone += t.run.speed * dt; });
     const spots = this.trains.map((t) => {
       const placed: Pt[] = [];
       let behind = 0;
@@ -349,6 +373,7 @@ export class Railway {
         v.group.rotation.y = Math.atan2(-(a[1] - b[1]), a[0] - b[0]);
         placed.push([v.group.position.x, v.group.position.z]);
         behind += v.length;
+        v.roll?.(t.gone);
       }
       const loco = t.vehicles[0].group;
       t.ahead.set(1, 0, 0).applyQuaternion(loco.quaternion);
@@ -366,30 +391,46 @@ export class Railway {
     });
 
     this.aim(dt);
-    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i] })), points: network.points, zoom: this.zoomTo, above: (this.tiltTo ?? 0) > 1.45 });
+    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i], coaches: t.vehicles.some((v) => v.seats) })), points: network.points, zoom: this.zoomTo, above: (this.tiltTo ?? 0) > 1.45 });
   }
 
   private aim(dt: number) {
     const cam = this.camera, train = this.trains[this.driving] ?? this.trains[0], loco = train.vehicles[0].group, { ahead } = train;
     cam.fov = this.viewing === "cab" ? 58 : 27;
+    const { riding } = this, coach = riding === "passenger" ? train.vehicles.find((v) => v.seats)! : null;
+    // The coach being ridden in is swapped for its inside.
+    this.trains.forEach((t) => t.vehicles.forEach((v) => { if (v.seats) v.group.visible = v !== coach; }));
+    if (this.world.inside) this.world.inside.visible = this.viewing !== "board" && riding !== "outside";
     this.zoom += (this.zoomTo - this.zoom) * (this.calm ? 1 : 1 - Math.exp(-dt * 7));
     if (Math.abs(this.zoomTo - this.zoom) < 0.005) this.zoom = this.zoomTo;
     cam.zoom = this.viewing === "board" ? 1 : this.zoom;
-    if (this.cab) this.cab.group.visible = this.viewing === "cab" && this.interior;
+    if (this.cab) this.cab.group.visible = this.viewing === "cab" && this.interior && riding !== "outside";
     cam.near = this.viewing === "cab" ? 0.1 : 0.5;
-    if (this.viewing === "cab") {
+    if (riding === "outside") {
+      // Beside the engine on the open side of the board, or anywhere round it by dragging.
+      const across = new THREE.Vector3(-ahead.z, 0, ahead.x), side = Math.sign(across.dot(loco.position)) || 1;
+      this.inward = this.inward ? this.inward + (-side - this.inward) * (this.calm ? 1 : 1 - Math.exp(-dt * 1.5)) : -side;
+      const long = train.vehicles[0].length, far = (long * 0.55 + 13) * (cam.aspect < 1.3 ? 1.25 : 1);
+      cam.fov = 40;
+      cam.position.copy(ahead).multiplyScalar(-0.72).addScaledVector(across, this.inward * 0.7).normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), this.glance).multiplyScalar(far).add(loco.position).setY(this.world.railY + far * 0.34);
+      cam.lookAt(loco.position.clone().addScaledVector(ahead, long * 0.12).setY(this.world.railY + 2.2));
+    } else if (coach) {
+      const way = new THREE.Vector3(1, 0, 0).applyQuaternion(coach.group.quaternion), across = new THREE.Vector3(-way.z, 0, way.x), side = this.inward = Math.abs(this.inward) === 1 ? this.inward : Math.sign(-across.dot(coach.group.position)) || 1;
+      cam.position.copy(coach.group.position).addScaledVector(across, side * 1.05).setY(this.world.railY + 3.5);
+      cam.lookAt(cam.position.clone().add(way));
+      if (this.interior) {
+        this.show("coach", 0x7a3a30, 0, side);
+        this.cab!.set(0, 0, this.lampsOn, this.light);
+      }
+      cam.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.glance - side * 0.95);
+      cam.rotateX(-0.06);
+    } else if (this.viewing === "cab") {
       cam.position.copy(loco.position).addScaledVector(ahead, train.vehicles[0].length / 2 + 0.8).setY(this.world.railY + 4.6);
       cam.lookAt(cam.position.clone().addScaledVector(ahead, 40).setY(this.world.railY + 2.6));
       if (this.interior) {
         const { style, colour } = this.world.cab(train.kind);
-        if (this.cab?.key !== `${style}${colour}`) {
-          this.cab?.dispose();
-          this.cab = new CabInterior(style, colour);
-          this.scene.add(this.cab.group);
-        }
-        this.cab.group.position.copy(cam.position);
-        this.cab.group.quaternion.copy(cam.quaternion);
-        this.cab.set(train.run.throttle, scaleMph(train.run.speed), this.lampsOn, this.light);
+        this.show(style, colour, riding === "second" ? SECOND_SEAT[style] : 0);
+        this.cab!.set(train.run.throttle, scaleMph(train.run.speed), this.lampsOn, this.light);
       }
       cam.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.glance);
     } else if (this.viewing === "lineside") {
@@ -403,6 +444,25 @@ export class Railway {
       this.frameBoard();
     }
     cam.updateProjectionMatrix();
+  }
+
+  /** Where the view really is from: a train without coaches has nowhere to sit but the cab. */
+  private get riding(): Seat | null {
+    if (this.viewing !== "cab") return null;
+    return this.seat === "passenger" && !(this.trains[this.driving] ?? this.trains[0]).vehicles.some((v) => v.seats) ? "driver" : this.seat;
+  }
+
+  /** Puts an interior round the camera, with the eyes this far across it. A negative side is its mirror image. */
+  private show(style: CabStyle, colour: number, eyes: number, side = 1) {
+    if (this.cab?.key !== cabKey(style, colour, this.materials.fine)) {
+      this.cab?.dispose();
+      this.cab = new CabInterior(style, colour, this.materials.fine);
+      this.scene.add(this.cab.group);
+    }
+    const { group } = this.cab;
+    group.quaternion.copy(this.camera.quaternion);
+    group.scale.x = side;
+    group.position.copy(this.camera.position).sub(new THREE.Vector3(eyes, 0, 0).applyQuaternion(group.quaternion));
   }
 
   /** Points the camera at the whole board or, closer in, at the chosen part of it. */

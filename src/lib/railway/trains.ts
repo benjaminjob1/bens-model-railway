@@ -1,8 +1,10 @@
 import * as THREE from "three";
+import type { Fine } from "./fine";
 import { Kit } from "./kit";
+import type { Item } from "./loft-trains";
 
-export interface Vehicle { group: THREE.Group; length: number; /** Half the distance between bogies. */ reach: number }
-export interface Materials { paint: THREE.Material; /** For locos, coaches and wagons. */ body: THREE.Material; glass: THREE.MeshStandardMaterial }
+export interface Vehicle { group: THREE.Group; length: number; /** Half the distance between bogies. */ reach: number; /** Whether it carries passengers. */ seats?: boolean; /** Turns the wheels and rods to suit the distance run, in centimetres. */ roll?(distance: number): void }
+export interface Materials { paint: THREE.Material; /** For locos, coaches and wagons. */ body: THREE.Material; glass: THREE.MeshStandardMaterial; /** Lamps. */ globe: THREE.MeshStandardMaterial; /** Detailed versions of everything, for the realistic mode. */ fine?: Fine }
 
 const BLACK = 0x1c1d1e, STEEL = 0x55585a, BRASS = 0xc99a3b, BUFFER = 0xb5281c;
 
@@ -55,7 +57,7 @@ function coach(m: Materials, upper: number, lower: number, roof: number, length:
   }
   const from = brake ? -half + 7 : -half + 1.5;
   for (let x = from; x < half - 1.6; x += 2.35) for (const z of [-1.72, 1.72]) g.box(1.55, 0.92, 0.12, 0xffffff, { x: x + 0.8, y: 3.12, z });
-  return assemble(k, g, m, length + 0.9, half - 5.3);
+  return { ...assemble(k, g, m, length + 0.9, half - 5.3), seats: true };
 }
 
 function blueDiesel(m: Materials) {
@@ -77,6 +79,12 @@ function blueDiesel(m: Materials) {
 
 /** Locomotive first. The gaps between vehicles are part of each length. */
 export function buildHarbourTrain(kind: string, m: Materials): Vehicle[] {
+  if (m.fine) {
+    const items: Item[] = kind === "diesel"
+      ? [{ kind: "diesel", length: 248 }, ...[0, 1, 2].map((i): Item => ({ kind: "coach", length: 229, lower: 0x1d4f79, upper: 0xdfe0da, roof: 0x6d7376, line: 0xe9e9e4, windows: 8, brake: i === 2 }))]
+      : [{ kind: "steam", length: 126, colour: 0x1f4a2c, tank: "pannier", driving: [28, 60, 92], wheel: 9.5, boiler: 10, dome: 0xc99a3b }, ...[0, 1, 2].map((i): Item => ({ kind: "coach", length: 209, lower: 0x54291c, upper: 0xeadfb8, roof: 0xb9b8b0, line: 0xc9a24a, windows: 8, brake: i === 2 }))];
+    return items.map((item) => m.fine!.train(item, m));
+  }
   if (kind === "diesel") {
     return [blueDiesel(m), ...[0, 1, 2].map((i) => coach(m, 0xc4cdd0, 0x1d4f79, 0x6d7376, 22, i === 2))];
   }

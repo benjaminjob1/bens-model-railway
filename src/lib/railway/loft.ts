@@ -1,10 +1,10 @@
 import * as THREE from "three";
+import type { Fine } from "./fine";
 import { Kit, type Place } from "./kit";
 import { groundColour, noise, random } from "./landscape";
 import { LOFT, LOFT_PLANS, toScene, type LoftPlan, type LoftPlanId } from "./loft-plan";
 import { SETTINGS, type Box, type Setting } from "./loft-sets";
 import { buildWagon, wagonsIn, type WagonName } from "./loft-trains";
-import { surface } from "./surfaces";
 import { buildSignal, layTrack, treeModel } from "./scenery";
 import { Road, type Pt } from "./network";
 import type { Materials } from "./trains";
@@ -50,7 +50,7 @@ function boards(k: Kit) {
 }
 
 /** Grass over the boards, with the gap left open. */
-function grass(material: THREE.Material) {
+function grass(material: THREE.Material, fine?: Fine) {
   const group = new THREE.Group(), [a, b, c, d] = LOFT.gap, W = LOFT.width, D = LOFT.depth, colour = new THREE.Color();
   for (const [x0, y0, x1, y1] of [[4, 4, W - 4, b - 4], [4, d + 4, W - 4, D - 4], [4, b - 4, a - 4, d + 4], [c + 4, b - 4, W - 4, d + 4]]) {
     const [cx, cz] = toScene((x0 + x1) / 2, (y0 + y1) / 2), w = (x1 - x0) / 10, h = (y1 - y0) / 10;
@@ -60,6 +60,7 @@ function grass(material: THREE.Material) {
       colour.setRGB(r / 255, gr / 255, bl / 255, THREE.SRGBColorSpace).toArray(data, i * 3);
     }
     g.setAttribute("color", new THREE.BufferAttribute(data, 3));
+    fine?.land(g, "grass");
     const mesh = new THREE.Mesh(g, material);
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -82,10 +83,10 @@ function planks(base: string, line: string, vertical: boolean) {
 }
 
 /** Walls and roof are only drawn from inside, so whichever side is nearest the viewer opens up. */
-function roof() {
+function roof(fine?: Fine) {
   const group = new THREE.Group(), X = LOFT.width / 20, back = -LOFT.depth / 20, front = back + LOFT.drawn / 10, eave = FLOOR + LOFT.wall / 10, top = FLOOR + LOFT.roof / 10, r = LOFT.ridge / 20;
-  const wood = surface(new THREE.MeshStandardMaterial({ map: planks("#d9c39c", "#b08a55", true), roughness: 1, emissive: 0x6b4f30, emissiveIntensity: 0.6 }), "timber");
-  const plain = surface(new THREE.MeshStandardMaterial({ map: planks("#ddd0b6", "#bfae8c", false), roughness: 1 }), "timber");
+  const wood = fine?.material({ side: THREE.FrontSide, emissive: 0x3a2917, emissiveIntensity: 0.5 }) ?? new THREE.MeshStandardMaterial({ map: planks("#d9c39c", "#b08a55", true), roughness: 1, emissive: 0x6b4f30, emissiveIntensity: 0.6 });
+  const plain = fine?.material({ side: THREE.FrontSide }) ?? new THREE.MeshStandardMaterial({ map: planks("#ddd0b6", "#bfae8c", false), roughness: 1 });
   const middle = new THREE.Vector3(0, FLOOR + 60, (back + front) / 2);
   const face = (points: number[][], uv: (p: number[]) => [number, number], material: THREE.Material) => {
     const [a, b, c] = points.map((p) => new THREE.Vector3(...p));
@@ -96,7 +97,8 @@ function roof() {
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     g.computeVertexNormals();
-    const mesh = new THREE.Mesh(g, material);
+    const mesh = fine ? fine.as(fine.kit(2.4), "planks").add(g, 0xc4a274).mesh(material) : new THREE.Mesh(g, material);
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
     group.add(mesh);
   };
@@ -107,19 +109,40 @@ function roof() {
   }
   face([[-r, top, back], [r, top, back], [r, top, front], [-r, top, front]], rafters, wood);
   face([[-X, FLOOR, back], [X, FLOOR, back], [X, eave, back], [r, top, back], [-r, top, back], [-X, eave, back]], boarding, plain);
-  return group;
+  if (!fine) return { group };
+  // Rafters, purlins and a ridge board. From outside they would hide the railway, so they only show from within.
+  const beams = fine.kit(), lean = Math.atan2(top - eave, X - r), run = Math.hypot(top - eave, X - r);
+  for (const s of [-1, 1]) {
+    for (let z = back + 5; z < front; z += 40) beams.box(run, 1.6, 4.4, PINE, { x: (s * (X + r)) / 2 - s * 1.4 * Math.sin(lean), y: (eave + top) / 2 - 2, z, roll: -s * lean });
+    beams.box(4, 7, front - back, PINE, { x: s * (X + r) * 0.52, y: (eave + top) / 2 - 8, z: (front + back) / 2 });
+  }
+  for (let z = back + 45; z < front; z += 80) beams.box(r * 2 + 30, 9, 4, PINE, { y: top - 14, z });
+  const inside = beams.mesh(fine.material());
+  inside.castShadow = false;
+  group.add(inside);
+  return { group, inside };
 }
 
-function buildings(k: Kit, glass: Kit, set: Setting) {
-  for (const p of set.platforms) slab(k, p, 0, 17, CARD);
+/** How the buildings might look once they are finished, for the realistic mode. */
+const FINISHES = [
+  { wall: 0xd9cfb9, skin: "render", paint: 0x2f5f73 }, { wall: 0x9a5a42, skin: "brick", paint: 0x3d5a3d }, { wall: 0xa79c87, skin: "stone", paint: 0x54291c }, { wall: 0x8f5440, skin: "brick", paint: 0x2f4a3a }, { wall: 0xa39a88, skin: "stone", paint: 0x54291c },
+] as const;
+
+function buildings(k: Kit, glass: Kit, set: Setting, fine?: Fine) {
+  for (const p of set.platforms) if (fine) fine.platform(k, p); else slab(k, p, 0, 17, CARD);
   for (const p of set.roads) slab(k, p, -1, 2, 0x77756f);
-  for (const { x, y, length: l, depth: d, height: h, turned } of set.buildings) {
-    const place = at(x, y, turned ? QUARTER : 0), wall = h * 0.62, bays = Math.max(2, Math.round(l / 55));
+  set.buildings.forEach(({ x, y, length: l, depth: d, height: h, turned }, i) => {
+    const place = at(x, y, turned ? QUARTER : 0);
+    if (fine) {
+      k.at(PLAN, place); glass.at(PLAN, place);
+      return fine.house(k, glass, { length: l, depth: d, height: h, seed: i + 3, ...FINISHES[i % FINISHES.length] });
+    }
+    const wall = h * 0.62, bays = Math.max(2, Math.round(l / 55));
     k.at(PLAN, place).box(l, wall, d, CARD).roof(l + 8, h - wall, d + 10, CARD_EDGE, { y: wall }).box(9, 22, 9, CARD_EDGE, { x: l * 0.3, y: h * 0.85 });
     glass.at(PLAN, place);
     for (let i = 0; i < bays; i++) for (const s of [-1, 1]) glass.box(14, 18, 1, 0xffffff, { x: -l / 2 + (l / bays) * (i + 0.5), y: h * 0.22, z: (s * d) / 2 });
-  }
-  k.at(PLAN);
+  });
+  k.at(PLAN); glass.at(PLAN);
 }
 
 /** Things Ben has for beside the line. Where they stand is a suggestion. */
@@ -184,30 +207,37 @@ function occupied(set: Setting): Box[] {
 /** Static grass: 3 to 5 mm fibres in tufts, for the realistic mode. */
 function tufts(set: Setting, plan: LoftPlan) {
   const rand = random(31), solid = occupied(set), track = plan.track.flat().filter((_, i) => i % 2 === 0), spots: THREE.Matrix4[] = [], tints: THREE.Color[] = [], up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < 34000; i++) {
+  for (let i = 0; i < 62000; i++) {
     const x = 6 + rand() * (LOFT.width - 12), y = 6 + rand() * (LOFT.depth - 12), [sx, sz] = toScene(x, y);
     if (solid.some(([x0, y0, x1, y1]) => x > x0 - 6 && x < x1 + 6 && y > y0 - 6 && y < y1 + 6) || track.some(([p, q]) => Math.abs(p - sx) < 3 && Math.abs(q - sz) < 3 && Math.hypot(p - sx, q - sz) < 3)) continue;
-    const [r, g, b] = groundColour(sx + 300, sz + 40, 18, 0), light = 0.6 + rand() * 0.4;
+    const [r, g, b] = groundColour(sx + 300, sz + 40, 18, 0), light = 0.5 + rand() * 0.32;
     spots.push(new THREE.Matrix4().compose(new THREE.Vector3(sx, 0.02, sz), new THREE.Quaternion().setFromAxisAngle(up, rand() * 6.3), new THREE.Vector3().setScalar(0.7 + rand() * 0.6)));
-    tints.push(new THREE.Color().setRGB((r / 255) * light, (g / 255) * light, (b / 255) * light * 0.9, THREE.SRGBColorSpace));
+    tints.push(new THREE.Color().setRGB((r / 255) * light, (g / 255) * light, (b / 255) * light * 0.75, THREE.SRGBColorSpace));
   }
   const pos: number[] = [], normal: number[] = [];
   for (let i = 0; i < 6; i++) {
-    const a = i * 1.05, reach = 0.1 + (i % 3) * 0.12, x = Math.cos(a), z = Math.sin(a), h = 0.32 + (i % 2) * 0.12;
-    pos.push(x * reach - z * 0.035, 0, z * reach + x * 0.035, x * reach + z * 0.035, 0, z * reach - x * 0.035, x * (reach + 0.12), h, z * (reach + 0.12));
+    const a = i * 1.05, reach = 0.1 + (i % 3) * 0.12, x = Math.cos(a), z = Math.sin(a), h = 0.22 + (i % 3) * 0.08;
+    pos.push(x * reach - z * 0.022, 0, z * reach + x * 0.022, x * reach + z * 0.022, 0, z * reach - x * 0.022, x * (reach + 0.12), h, z * (reach + 0.12));
     normal.push(0, 1, 0, 0, 1, 0, x * 0.3, 1, z * 0.3);
   }
   const blades = new THREE.BufferGeometry();
   blades.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   blades.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
-  const mesh = new THREE.InstancedMesh(blades, new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide }), spots.length);
+  const material = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide });
+  // From far off the blades sink into the ground, where they would be too small to draw cleanly.
+  material.onBeforeCompile = (shader) => {
+    // Both sides of a blade are lit alike, as they are too thin to have a dark side.
+    shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;");
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y *= 1. - smoothstep(55., 110., distance(cameraPosition, (modelMatrix * instanceMatrix[3]).xyz));");
+  };
+  const mesh = new THREE.InstancedMesh(blades, material, spots.length);
   spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, tints[i]); });
   mesh.receiveShadow = true;
   return mesh;
 }
 
 /** Ben's 29 trees, kept off the track, buildings and roads, and under the slope of the roof. */
-function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
+function trees(group: THREE.Group, set: Setting, plan: LoftPlan, fine?: Fine) {
   const rand = random(7), done: [number, number, number][] = [], leafy: THREE.Matrix4[] = [], firs: THREE.Matrix4[] = [];
   const track = plan.track.flat(), solid = occupied(set);
   for (let i = 0; i < 9000 && done.length < 29; i++) {
@@ -222,11 +252,12 @@ function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
   const conifer = new Kit().tube(0.2, 0.25, 3, 0x5b4030, {}, 7);
   for (let i = 0; i < 4; i++) conifer.add(new THREE.ConeGeometry(2.3 - i * 0.45, 3.4, 9), 0xffffff, { y: 3 + i * 1.8 });
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-  ([[treeModel(), leafy, LEAVES], [conifer, firs, FIRS]] as const).forEach(([model, spots, tints]) => {
+  ([[treeModel(), leafy, LEAVES], [conifer, firs, FIRS]] as const).forEach(([model, spots, tints], n) => {
+    const tint = (i: number) => new THREE.Color(tints[Math.floor(noise(i * 3.7, 2) * tints.length)]);
+    if (fine) return void group.add(fine.plant(n ? "fir" : "tree", spots, spots.map((_, i) => tint(i))));
     const mesh = new THREE.InstancedMesh(model.mesh(material).geometry, material, spots.length);
-    spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, new THREE.Color(tints[Math.floor(noise(i * 3.7, 2) * tints.length)])); });
+    spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, tint(i)); });
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData.leaves = { size: 1.3, density: 1.2 };
     group.add(mesh);
   });
 }
@@ -250,16 +281,18 @@ function yard(m: Materials, set: Setting, plan: LoftPlan) {
 }
 
 export function buildLoft(id: LoftPlanId, m: Materials) {
-  const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), paint = new Kit().at(PLAN), glass = new Kit().at(PLAN);
+  const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), { fine } = m, paint = (fine?.kit() ?? new Kit()).at(PLAN), glass = (fine?.kit() ?? new Kit()).at(PLAN);
   boards(paint);
-  buildings(paint, glass, set);
+  buildings(paint, glass, set, fine);
   lineside(paint, glass, set, plan);
-  lamps(paint, glass, set);
+  const globes = new Kit().at(PLAN);
+  lamps(paint, globes, set);
   paint.at();
-  layTrack(plan.track, RAIL_Y, group);
-  const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }); });
-  const wagons = yard(m, set, plan);
-  group.add(grass(surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), "ground")), roof(), ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
-  trees(group, set, plan);
-  return { group, signals, arrange: wagons.arrange, detail: () => tufts(set, plan) };
+  layTrack(plan.track, RAIL_Y, group, fine);
+  const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }, fine); });
+  const shell = roof(fine), wagons = yard(m, set, plan);
+  group.add(grass(fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), fine), shell.group, ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false), globes.mesh(m.globe, false));
+  trees(group, set, plan, fine);
+  if (fine) group.add(tufts(set, plan));
+  return { group, signals, arrange: wagons.arrange, inside: shell.inside };
 }

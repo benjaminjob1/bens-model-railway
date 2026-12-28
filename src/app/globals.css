@@ -58,12 +58,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stage canvas[data-close="true"] { touch-action: none; }
 .plans { width: fit-content; margin: 1.5rem auto 0; position: relative; z-index: 1; }
 .zoom { position: absolute; right: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: end; }
-.realistic { position: absolute; left: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; }
-.realistic, .zoom button { min-width: 2.75rem; height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 99px; background: var(--page); }
-.realistic[aria-pressed="true"], .zoom button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+.looks { position: absolute; left: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: start; }
+.looks button, .zoom button { min-width: 2.75rem; height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 99px; background: var(--page); }
+.looks button[aria-pressed="true"], .zoom button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
 .zoom button[aria-label] { font-size: 1.5rem; line-height: 1; }
 .zoom button:disabled { color: var(--soft); opacity: .6; cursor: default; }
-.views { position: absolute; bottom: 1rem; left: 50%; translate: -50%; }
+.views, .seats { position: absolute; bottom: 1rem; left: 50%; translate: -50%; } .seats { bottom: 4.5rem; }
+.stage-busy { position: absolute; top: 45%; left: 50%; translate: -50%; padding: .5rem 1rem; border-radius: 99px; background: var(--page); }
+
+/* Full screen: the railway, with just the controller under it */
+html.filled { overflow: hidden; }
+.stage[data-full="true"] { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: linear-gradient(var(--sky, var(--band)), var(--page)); }
+.stage[data-full="true"] .stage-view { flex: 1; min-height: 0; } .stage[data-full="true"] canvas { height: 100%; mask-image: none; touch-action: none; }
+.stage[data-full="true"] :is(.stage-note, .box-diagram, .box-levers, .box-drive .count, .box-train, .box-scale) { display: none; }
+.stage[data-full="true"] .box { display: block; padding-block: .6rem calc(.6rem + env(safe-area-inset-bottom)); }
+.stage[data-full="true"] .box-drive { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1.25rem; } .stage[data-full="true"] .box-read { margin: 0; } .stage[data-full="true"] .box-read span { display: none; }
 
 /* Signal box: chocolate and cream, the Great Western's own colours */
 .box { background: var(--choc); color: var(--cream); display: grid; grid-template-columns: 17rem minmax(14rem, 1fr) auto; gap: 1.5rem 2.75rem; align-items: center; padding: 1.25rem max(1.25rem, calc((100% - 72rem) / 2)); --focus: var(--gorse); }
@@ -193,7 +202,7 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .hero-text p { font-size: 1.1rem; }
   .stage canvas { height: 21rem; }
   .switch span { padding: .7rem .8rem; }
-  .views { bottom: .75rem; } .zoom, .realistic { bottom: 4.5rem; }
+  .views { bottom: .75rem; } .seats { top: .5rem; bottom: auto; } .seats span { padding-inline: .75rem; } .zoom, .looks { bottom: 4.5rem; }
   .box { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .box-diagram { display: none; }
   .box-levers button { padding-inline: .6rem; } .box-light { order: 1; }
@@ -219,6 +228,7 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .guide-lines { margin: 0; padding-inline: 1.25rem; }
   .guide-lines section { min-height: 0; padding-block: 3.5rem; }
 }
+@media (max-height: 30rem) { .stage[data-full="true"] .seats { top: .5rem; bottom: auto; } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }

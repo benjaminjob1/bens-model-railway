@@ -22,8 +22,8 @@ export interface World {
   buildTrain(id: string): Vehicle[];
   /** Parks whatever these trains are not using. */
   arrange?(trains: string[]): void;
-  /** Extra scenery for the realistic mode. */
-  detail?(): THREE.Object3D;
+  /** Shown only from within: it would hide the railway from outside. */
+  inside?: THREE.Object3D;
   makesSmoke(id: string, x: number): boolean;
   /** What the driver sees: a boiler and a firebox, or a desk. */
   cab(id: string): { style: "steam" | "diesel"; colour: number };
@@ -32,9 +32,9 @@ export interface World {
 }
 
 function loft(id: LoftPlanId, m: Materials): World {
-  const { group, signals, arrange, detail } = buildLoft(id, m);
+  const { group, signals, arrange, inside } = buildLoft(id, m);
   return {
-    group, signals, arrange, detail, railY: RAIL_Y,
+    group, signals, arrange, inside, railY: RAIL_Y,
     lamps: SETTINGS[id].glow,
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },

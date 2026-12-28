@@ -1,0 +1,50 @@
+import * as THREE from "three";
+import { Nursery, house, person, platform, track, type House, type Plant } from "./fine-scenery";
+import { buildFine } from "./fine-trains";
+import type { Kit } from "./kit";
+import type { Item } from "./loft-trains";
+import type { Pt } from "./network";
+import { FineKit, createSkins, skinned, type Skin } from "./skins";
+import type { Materials, Vehicle } from "./trains";
+
+/** Everything the layouts need to build themselves in detail. Fetched only when the realistic mode is turned on. */
+export interface Fine {
+  kit(size?: number, soft?: number): Kit;
+  /** Names the surface that later shapes in a kit wear. */
+  as(kit: Kit, skin: Skin): Kit;
+  material(options?: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial;
+  land(geometry: THREE.BufferGeometry, skin: Skin): THREE.BufferGeometry;
+  /** Swaps the shapes in a group for softened ones with this surface. */
+  reskin(group: THREE.Object3D, skin: Skin, colour: number): void;
+  house(kit: Kit, glass: Kit, house: House): void;
+  platform(kit: Kit, box: readonly [number, number, number, number]): void;
+  person(kit: Kit, x: number, y: number, z: number, coat: number, rand: () => number): void;
+  track(lines: Pt[][], railY: number, group: THREE.Group): void;
+  plant(kind: Plant, places: THREE.Matrix4[], tints: THREE.Color[]): THREE.Object3D;
+  train(item: Item, m: Materials, name?: string): Vehicle;
+}
+
+export function createFine(): { materials: Materials; dispose(): void } {
+  const skins = createSkins(), paint = skins.make(), nursery = new Nursery(paint), made: THREE.Material[] = [paint];
+  const glass = new THREE.MeshStandardMaterial({ color: 0x18242a, roughness: 0.04, metalness: 0, envMapIntensity: 3, transparent: true, opacity: 0.55, emissive: 0xffc56a, emissiveIntensity: 0 });
+  const globe = new THREE.MeshStandardMaterial({ color: 0xf6efdc, roughness: 0.25, emissive: 0xffc56a, emissiveIntensity: 0 });
+  const fine: Fine = {
+    kit: (size, soft) => new FineKit(size, soft),
+    as: (kit, skin) => (kit as FineKit).as(skin),
+    material(options) { const m = skins.make(options); made.push(m); return m; },
+    land: skinned,
+    reskin(group, skin, colour) {
+      group.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const mesh = new FineKit().as(skin).add(o.geometry, colour).mesh(paint);
+        o.geometry = mesh.geometry;
+        o.material = paint;
+      });
+    },
+    house, platform, person,
+    track: (lines, railY, group) => track(lines, railY, group, paint),
+    plant: (kind, places, tints) => nursery.plant(kind, places, tints),
+    train: buildFine,
+  };
+  return { materials: { paint, body: paint, glass, globe, fine }, dispose() { nursery.dispose(); skins.dispose(); glass.dispose(); globe.dispose(); made.forEach((m) => m.dispose()); } };
+}
