@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { Network, Road, nextSpeed, scaleMph } from "../src/lib/railway/network.ts";
 import { HARBOUR } from "../src/lib/railway/track.ts";
 import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
-import { SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
+import { OUTLINES, SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
 import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
 import { clockText, hourFor, hoursPassed, skyAt } from "../src/lib/railway/clock.ts";
 import { PLANES, THROW, coverage, lens, meets, ray, seen } from "../src/lib/railway/projector-plan.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
-const SHORT = { a: 85, b: 139, c: 139, harbour: 88 };
+const SHORT = { a: 85, b: 139, c: 139, d: 139, e: 139, f: 139, harbour: 88 };
 
 for (const [name, plan] of Object.entries(PLANS)) {
   test(`${name}: every piece of track meets the next, in line`, () => {
@@ -147,7 +147,7 @@ test("braking and scale speed", () => {
   assert.ok(Math.abs(scaleMph(35.2) - 60) < 0.1);
 });
 
-const STREETS = Object.fromEntries(Object.entries(SETTINGS).map(([id, set]) => [id, {
+const STREETS = Object.fromEntries(Object.entries({ ...SETTINGS, ...OUTLINES }).map(([id, set]) => [id, {
   road: rounded(set.loop, toScene), cars: set.cars, walks: walksOf(set).map(({ corners, people, platform }) => ({ path: rounded(corners, toScene), people, y: platform ? 1.7 : 0.25 })),
   crossing: id === "c" ? { at: toScene(set.crossing[0], set.crossing[1]), along: [0, 1] } : undefined,
 }]));

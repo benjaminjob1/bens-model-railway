@@ -19,7 +19,7 @@ const name: Rule = (v) => typeof v === "string" && /^[a-z0-9-]{1,20}$/.test(v);
  * include it in the values given to `room.offer` and the changes taken from `room.listen`.
  */
 export const SHARED: Record<string, Rule> = {
-  layout: one("a", "b", "c", "harbour"),
+  layout: one("a", "b", "c", "d", "e", "f", "harbour"),
   train0: name, train1: (v) => v === null || name(v),
   power0: whole(-60, 100), power1: whole(-60, 100),
   signal: flag, "lever.station": one(0, 1), "lever.storage": one(0, 1), "lever.in": one(0, 1), "lever.out": one(0, 1),

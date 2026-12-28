@@ -1,4 +1,4 @@
-import type { LoftPlanId } from "./loft-plan.ts";
+import type { LoftPlanId, ScenicId } from "./loft-plan.ts";
 import type { Corner } from "./traffic.ts";
 
 // What stands round the track on each plan, in millimetres on the boards. Positions are suggestions.
@@ -34,7 +34,35 @@ const Q = Math.PI / 2, YELLOW = 0xd9b93a, BLACK = 0x2b2b2c, BROWN = 0x8a6846;
 const huts = (...spots: Spot[]): Painted[] => spots.map(([x, y, turn = 0], i) => [x, y, turn, [YELLOW, YELLOW, BLACK, BROWN, BROWN][i]]);
 const block = (x0: number, y0: number, x1: number, y1: number, r: number): Corner[] => [[x0, y0, r], [x0, y1, r], [x1, y1, r], [x1, y0, r]];
 
-export const SETTINGS: Record<LoftPlanId, Setting> = {
+/** What a scenic plan needs besides its drawing, which has the platforms, buildings and scenery. */
+export type Outline = Pick<Setting, "platforms" | "lamps" | "glow" | "loop" | "cars" | "walks" | "parked">;
+
+/** Cars go up one side of a lane and back down the other, turning at each end. `x` and `y` are its middle line. */
+function upAndDown(x0: number, y0: number, x1: number, y1: number): Corner[] {
+  const l = Math.hypot(x1 - x0, y1 - y0), u = (x1 - x0) / l, v = (y1 - y0) / l;
+  const put = (along: number, across: number, r: number): Corner => [x0 + u * along - v * across, y0 + v * along + u * across, r];
+  return [put(94, 15, 30), put(72, 36, 30), put(0, 36, 36), put(0, -36, 36), put(72, -36, 30), put(94, -15, 30), put(l - 94, -15, 30), put(l - 72, -36, 30), put(l, -36, 36), put(l, 36, 36), put(l - 72, 36, 30), put(l - 94, 15, 30)];
+}
+
+export const OUTLINES: Record<ScenicId, Outline> = {
+  d: {
+    platforms: [[700, 30, 1520, 106], [700, 219, 1520, 285]], lamps: [[780, 44], [1340, 44], [1470, 44], [800, 262], [1040, 262], [1420, 262]],
+    glow: [[0, 12, -82, 230], [-60, 14, 30, 200], [66, 14, 4, 170], [0, 14, 70, 230]],
+    loop: upAndDown(690, 1650, 1560, 1650), cars: 4, walks: [{ corners: [[720, 298, 3], [720, 306, 3], [1290, 306, 3], [1290, 298, 3]], people: 7 }], parked: [["blidworth", "warrener", "bp"]],
+  },
+  e: {
+    platforms: [[790, 1834, 1440, 1905], [362, 975, 430, 1300]], lamps: [[850, 1890], [1380, 1890], [374, 1040], [374, 1240]],
+    glow: [[0, 14, 88, 230], [70, 14, 12, 200], [-50, 14, 40, 170], [-20, 14, 64, 200]],
+    loop: upAndDown(478, 1030, 478, 1430), cars: 2, walks: [], parked: [["clay", "stevenson", "pratts"]],
+  },
+  f: {
+    platforms: [[700, 30, 1400, 106], [720, 219, 1200, 285]], lamps: [[780, 44], [1180, 44], [1340, 44], [800, 262], [1120, 262]],
+    glow: [[0, 12, -82, 230], [-60, 14, 40, 200], [62, 14, 20, 170], [0, 14, 64, 230]],
+    loop: upAndDown(553, 1076, 553, 1424), cars: 2, walks: [{ corners: [[1100, 1615, 4], [1100, 1629, 4], [1500, 1629, 4], [1500, 1615, 4]], people: 4 }], parked: [["blidworth", "warrener", "bp", "ne"], ["clay", "stevenson", "pratts"]],
+  },
+};
+
+export const SETTINGS: Record<Exclude<LoftPlanId, ScenicId>, Setting> = {
   c: {
     platforms: [[700, 30, 1520, 106], [720, 219, 1200, 285]],
     roads: [],
@@ -86,4 +114,4 @@ export const SETTINGS: Record<LoftPlanId, Setting> = {
 /** People go up one side of a platform and back down the other. */
 const along = ([x0, y0, x1, y1]: Box): Corner[] => (x1 - x0 > y1 - y0 ? block(x0 + 22, (y0 + y1) / 2 - 17, x1 - 22, (y0 + y1) / 2 + 17, 15) : block((x0 + x1) / 2 - 17, y0 + 22, (x0 + x1) / 2 + 17, y1 - 22, 15));
 /** Everyone's way round, platforms last. */
-export const walksOf = ({ walks, platforms }: Setting) => [...walks.map((w) => ({ ...w, platform: false })), ...platforms.map((p) => ({ corners: along(p), people: Math.round(Math.max(p[2] - p[0], p[3] - p[1]) / 150), platform: true }))];
+export const walksOf = ({ walks, platforms }: Pick<Setting, "walks" | "platforms">) => [...walks.map((w) => ({ ...w, platform: false })), ...platforms.map((p) => ({ corners: along(p), people: Math.round(Math.max(p[2] - p[0], p[3] - p[1]) / 150), platform: true }))];

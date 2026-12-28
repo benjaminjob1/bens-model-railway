@@ -2,8 +2,8 @@ import * as THREE from "three";
 import type { Fine } from "./fine";
 import { Kit, type Place } from "./kit";
 import { groundColour, noise, random } from "./landscape";
-import { LOFT, LOFT_PLANS, toScene, type LoftPlan, type LoftPlanId } from "./loft-plan";
-import { SETTINGS, walksOf, type Box, type Setting } from "./loft-sets";
+import { LOFT, LOFT_PLANS, isScenic, toScene, type LoftPlan, type LoftPlanId, type ScenicId } from "./loft-plan";
+import { OUTLINES, SETTINGS, walksOf, type Box, type Setting } from "./loft-sets";
 import { buildWagon, wagonsIn, type WagonName } from "./loft-trains";
 import { buildSignal, layTrack, treeModel } from "./scenery";
 import { Road, type Pt } from "./network";
@@ -16,9 +16,9 @@ import type { Materials } from "./trains";
 export const RAIL_Y = 0.95;
 const FLOOR = -LOFT.boardHeight / 10, CARD = 0xf3f0e7, CARD_EDGE = 0xd9d4c6, PINE = 0xc79a63, FRAME = 0xb0824f, DARK = 0x1b1c1e;
 /** Places millimetre plan positions in the scene. */
-const PLAN: Place = { x: LOFT.width / 20, z: -LOFT.depth / 20, turn: Math.PI, scale: 0.1 };
+export const PLAN: Place = { x: LOFT.width / 20, z: -LOFT.depth / 20, turn: Math.PI, scale: 0.1 };
 const QUARTER = Math.PI / 2;
-const at = (x: number, y: number, turn = 0, z = 0): Place => ({ x, y: z, z: -y, turn });
+export const at = (x: number, y: number, turn = 0, z = 0): Place => ({ x, y: z, z: -y, turn });
 
 /** Height of the roof above the boards, in millimetres, with the sides at their lowest. */
 function headroom(x: number) {
@@ -37,7 +37,7 @@ function ring(k: Kit, hole: Box, depth: number, bottom: number, top: number, col
   slab(k, [c, b, w, d], bottom, top, colour);
 }
 
-function boards(k: Kit) {
+export function boards(k: Kit) {
   const [gx0, gy0, gx1, gy1] = LOFT.gap, [hx0, hy0, hx1, hy1] = LOFT.hatch, W = LOFT.width, D = LOFT.depth, under = -LOFT.boardThickness, floor = -LOFT.boardHeight;
   ring(k, LOFT.gap, D, -14, -0.6, PINE);
   for (const b of [[0, 0, W, 20], [0, D - 20, W, D], [0, 20, 20, D - 20], [W - 20, 20, W, D - 20], [gx0 - 20, gy0 - 20, gx1 + 20, gy0], [gx0 - 20, gy1, gx1 + 20, gy1 + 20], [gx0 - 20, gy0, gx0, gy1], [gx1, gy0, gx1 + 20, gy1]] as Box[]) slab(k, b, under, -14, FRAME);
@@ -85,7 +85,7 @@ function planks(base: string, line: string, vertical: boolean) {
 }
 
 /** Walls and roof are only drawn from inside, so whichever side is nearest the viewer opens up. */
-function roof(fine?: Fine) {
+export function roof(fine?: Fine) {
   const group = new THREE.Group(), X = LOFT.width / 20, back = -LOFT.depth / 20, front = back + LOFT.drawn / 10, eave = FLOOR + LOFT.wall / 10, top = FLOOR + LOFT.roof / 10, r = LOFT.ridge / 20;
   const wood = fine?.material({ side: THREE.FrontSide, emissive: 0x3a2917, emissiveIntensity: 0.5 }) ?? new THREE.MeshStandardMaterial({ map: planks("#d9c39c", "#b08a55", true), roughness: 1, emissive: 0x6b4f30, emissiveIntensity: 0.6 });
   const plain = fine?.material({ side: THREE.FrontSide }) ?? new THREE.MeshStandardMaterial({ map: planks("#ddd0b6", "#bfae8c", false), roughness: 1 });
@@ -157,8 +157,7 @@ function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan, fine?: Fine)
     set.gauges.forEach(([x, y, turn], i) => put("gauge", x, y, turn, [0x6b4a33, 0xeee9dc][i]));
     for (const [x, y, turn, colour] of set.huts) put("hut", x, y, turn, colour);
     set.poles.forEach(([x, y], i) => put("pole", x, y, x > 1800 || x < 420 ? 0 : QUARTER, i === 5 ? 4 : 2));
-    for (const [[x, z], [px, pz]] of deadEnds(plan)) { k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }); fine.lineside(k, glass, "buffers"); }
-    return;
+    return buffers(k, plan, 0, fine);
   }
   const put = ([x, y, turn = 0]: readonly [number, number, number?]) => k.at(PLAN, at(x, y, turn));
   const white = 0xf4f4f0;
@@ -183,9 +182,14 @@ function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan, fine?: Fine)
     put([x, y, x > 1800 || x < 420 ? 0 : QUARTER]).tube(1.1, 1.5, 105, 0x4a3a2c, {}, 8);
     for (let n = 0; n < (i === 5 ? 4 : 2); n++) k.box(2, 2, 26, 0x4a3a2c, { y: 98 - n * 7 });
   });
-  for (const end of deadEnds(plan)) {
-    const [[x, z], [px, pz]] = end;
-    k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }).box(5, 8, 30, 0xb3261e, { y: 14 }).box(4, 16, 4, DARK, { z: -9 }).box(4, 16, 4, DARK, { z: 9 }).box(16, 3, 22, DARK, { x: 5, y: 2 });
+  buffers(k, plan);
+}
+
+/** Buffer stops where the track ends. */
+export function buffers(k: Kit, plan: LoftPlan, y = 0, fine?: Fine) {
+  for (const [[x, z], [px, pz]] of deadEnds(plan)) {
+    k.at({ x, y, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 });
+    if (fine) fine.lineside(k, k, "buffers"); else k.box(5, 8, 30, 0xb3261e, { y: 14 }).box(4, 16, 4, DARK, { z: -9 }).box(4, 16, 4, DARK, { z: 9 }).box(16, 3, 22, DARK, { x: 5, y: 2 });
   }
 }
 
@@ -195,11 +199,11 @@ function deadEnds({ track }: LoftPlan): Pt[][] {
     .filter(([e, p]) => track.every((line) => line.every((q) => Math.hypot(q[0] - e[0], q[1] - e[1]) > 2.5 || line.includes(p))));
 }
 
-function lamps(k: Kit, glass: Kit, set: Setting, fine?: Fine) {
+export function lamps(k: Kit, glass: Kit, set: Pick<Setting, "lamps">, fine?: Fine, base = 0) {
   for (const [x, y] of set.lamps) {
-    k.at(PLAN, at(x, y, 0, 17));
+    k.at(PLAN, at(x, y, 0, base + 17));
     if (fine) fine.lineside(k, glass, "lamp", 0x24483a); else k.tube(1.1, 1.6, 44, 0x24483a, {}, 8);
-    glass.at(PLAN, at(x, y, 0, 17)).add(new THREE.SphereGeometry(3.8, 18, 12), 0xffffff, { y: 46 });
+    glass.at(PLAN, at(x, y, 0, base + 17)).add(new THREE.SphereGeometry(3.8, 18, 12), 0xffffff, { y: 46 });
   }
 }
 
@@ -224,15 +228,20 @@ function tufts(set: Setting, plan: LoftPlan) {
     spots.push(new THREE.Matrix4().compose(new THREE.Vector3(sx, 0.02, sz), new THREE.Quaternion().setFromAxisAngle(up, rand() * 6.3), new THREE.Vector3().setScalar(0.7 + rand() * 0.6)));
     tints.push(new THREE.Color().setRGB((r / 255) * light, (g / 255) * light, (b / 255) * light * 0.75, THREE.SRGBColorSpace));
   }
+  return blades(spots, tints);
+}
+
+/** One tuft in each place. */
+export function blades(spots: THREE.Matrix4[], tints: THREE.Color[]) {
   const pos: number[] = [], normal: number[] = [];
   for (let i = 0; i < 6; i++) {
     const a = i * 1.05, reach = 0.1 + (i % 3) * 0.12, x = Math.cos(a), z = Math.sin(a), h = 0.22 + (i % 3) * 0.08;
     pos.push(x * reach - z * 0.022, 0, z * reach + x * 0.022, x * reach + z * 0.022, 0, z * reach - x * 0.022, x * (reach + 0.12), h, z * (reach + 0.12));
     normal.push(0, 1, 0, 0, 1, 0, x * 0.3, 1, z * 0.3);
   }
-  const blades = new THREE.BufferGeometry();
-  blades.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  blades.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  const tuft = new THREE.BufferGeometry();
+  tuft.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  tuft.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
   const material = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide });
   // From far off the blades sink into the ground, where they would be too small to draw cleanly.
   material.onBeforeCompile = (shader) => {
@@ -240,7 +249,7 @@ function tufts(set: Setting, plan: LoftPlan) {
     shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;");
     shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y *= 1. - smoothstep(45., 85., distance(cameraPosition, (modelMatrix * instanceMatrix[3]).xyz));");
   };
-  const mesh = new THREE.InstancedMesh(blades, material, spots.length);
+  const mesh = new THREE.InstancedMesh(tuft, material, spots.length);
   spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, tints[i]); });
   mesh.receiveShadow = true;
   return mesh;
@@ -259,6 +268,11 @@ function trees(group: THREE.Group, set: Setting, plan: LoftPlan, fine?: Fine) {
     done.push([x, y, r]);
     (fir ? firs : leafy).push(new THREE.Matrix4().makeRotationY(rand() * 6).scale(new THREE.Vector3().setScalar(h / (fir ? 100 : 76))).setPosition(sx, 0, sz));
   }
+  plant(group, leafy, firs, fine);
+}
+
+/** Puts broadleaved trees and firs where they are wanted. */
+export function plant(group: THREE.Group, leafy: THREE.Matrix4[], firs: THREE.Matrix4[], fine?: Fine) {
   const conifer = new Kit().tube(0.2, 0.25, 3, 0x5b4030, {}, 7);
   for (let i = 0; i < 4; i++) conifer.add(new THREE.ConeGeometry(2.3 - i * 0.45, 3.4, 9), 0xffffff, { y: 3 + i * 1.8 });
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
@@ -273,7 +287,7 @@ function trees(group: THREE.Group, set: Setting, plan: LoftPlan, fine?: Fine) {
 }
 
 /** Wagons that are not in a running train wait in the sidings. */
-function yard(m: Materials, set: Setting, plan: LoftPlan) {
+export function yard(m: Materials, set: Pick<Setting, "parked">, plan: LoftPlan, railY = RAIL_Y) {
   const roads = plan.sidings.map((s) => new Road(s)), group = new THREE.Group();
   const parked = set.parked.flatMap((names, siding) => names.map((name) => ({ name: name as WagonName, siding, ...buildWagon(name as WagonName, m) })));
   group.add(...parked.map((w) => w.group));
@@ -283,7 +297,7 @@ function yard(m: Materials, set: Setting, plan: LoftPlan) {
       g.visible = !away.includes(name);
       if (!g.visible) return;
       const middle = ends[siding] - length / 2, [ax, az] = roads[siding].locate(middle + reach), [bx, bz] = roads[siding].locate(middle - reach);
-      g.position.set((ax + bx) / 2, RAIL_Y, (az + bz) / 2);
+      g.position.set((ax + bx) / 2, railY, (az + bz) / 2);
       g.rotation.y = Math.atan2(-(az - bz), ax - bx);
       ends[siding] -= length;
     });
@@ -292,6 +306,10 @@ function yard(m: Materials, set: Setting, plan: LoftPlan) {
 
 /** The way round for cars and people. */
 export function loftStreets(id: LoftPlanId): Streets {
+  if (isScenic(id)) {
+    const set = OUTLINES[id];
+    return { road: rounded(set.loop, toScene), cars: set.cars, walks: walksOf(set).map(({ corners, people, platform }) => ({ path: rounded(corners, toScene), people, y: platform ? 1.7 : id === "d" ? 0.6 : 0.05 })) };
+  }
   const set = SETTINGS[id], plan = LOFT_PLANS[id];
   return {
     road: rounded(set.loop, toScene), cars: set.cars, walks: walksOf(set).map(({ corners, people, platform }) => ({ path: rounded(corners, toScene), people, y: platform ? 1.7 : 0.25 })),
@@ -299,7 +317,7 @@ export function loftStreets(id: LoftPlanId): Streets {
   };
 }
 
-export function buildLoft(id: LoftPlanId, m: Materials) {
+export function buildLoft(id: Exclude<LoftPlanId, ScenicId>, m: Materials) {
   const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), { fine } = m, paint = (fine?.kit() ?? new Kit()).at(PLAN), glass = (fine?.kit() ?? new Kit()).at(PLAN);
   boards(paint);
   buildings(paint, glass, set, fine);

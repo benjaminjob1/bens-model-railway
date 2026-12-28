@@ -57,6 +57,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .switch input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
 .stage canvas[data-close="true"] { touch-action: none; }
 .plans { width: fit-content; margin: 1.5rem auto 0; position: relative; z-index: 1; }
+@media (max-width: 46rem) { .plans { flex-wrap: wrap; justify-content: center; border-radius: 1.6rem; width: auto; margin-inline: 1.25rem; } }
 .zoom { position: absolute; right: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: end; }
 .looks { position: absolute; left: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: start; }
 .stage[data-tools="false"] .looks { grid-auto-flow: column; bottom: 1rem; }

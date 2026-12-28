@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import type { LayoutId } from "./layouts";
-import { LOFT, type LoftPlanId } from "./loft-plan";
-import { SETTINGS } from "./loft-sets";
+import { BASE, LOFT, isScenic, type LoftPlanId } from "./loft-plan";
+import { OUTLINES, SETTINGS } from "./loft-sets";
 import { RAIL_Y, buildLoft, loftStreets } from "./loft";
+import { buildScenic } from "./scenic";
 import type { Moving } from "./streets";
 import type { Streets } from "./traffic";
 import { buildLoftTrain, locoStyle } from "./loft-trains";
@@ -36,10 +37,10 @@ export interface World {
 }
 
 function loft(id: LoftPlanId, m: Materials): World {
-  const { group, signals, moving, arrange, inside } = buildLoft(id, m);
+  const { group, signals, moving, arrange, inside } = isScenic(id) ? buildScenic(id, m) : buildLoft(id, m), base = BASE[id] / 10, { glow } = isScenic(id) ? OUTLINES[id] : SETTINGS[id];
   return {
-    group, signals, moving, arrange, inside, railY: RAIL_Y,
-    lamps: SETTINGS[id].glow,
+    group, signals, moving, arrange, inside, railY: base + RAIL_Y,
+    lamps: glow.map(([x, y, z, power]) => [x, y + base, z, power]),
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },
     board: { turn: 0.24, width: 250, portraitWidth: 214, height: 148, back: 32, tilt: 0.66, portraitTilt: 0.86, look: [0, -6, 6], reach: [LOFT.width / 20, LOFT.depth / 20] },
@@ -49,8 +50,8 @@ function loft(id: LoftPlanId, m: Materials): World {
     watch(camera, look, loco, portrait, dt) {
       // Standing in the hatch, turning to follow the train.
       camera.fov = portrait ? 62 : 46;
-      camera.position.set(0, 34, 2).addScaledVector(new THREE.Vector3(look.x, 0, look.z).normalize(), -30);
-      look.lerp(new THREE.Vector3(loco.x, 2, loco.z), 1 - Math.exp(-dt * 2.4));
+      camera.position.set(0, 34 + base, 2).addScaledVector(new THREE.Vector3(look.x, 0, look.z).normalize(), -30);
+      look.lerp(new THREE.Vector3(loco.x, 2 + base, loco.z), 1 - Math.exp(-dt * 2.4));
       camera.lookAt(look);
     },
   };

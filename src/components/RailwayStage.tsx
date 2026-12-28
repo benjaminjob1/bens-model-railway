@@ -14,7 +14,7 @@ import Together from "./Together";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
 
 const SOUND_KEY = "railway-sound";
-const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
+const CHOICES: LayoutId[] = ["a", "b", "c", "d", "e", "f", "harbour"];
 /** Trains that can really run here together, whatever was asked for. */
 function pick(layout: LayoutId, first: string, second: string | null) {
   const { trains } = LAYOUTS[layout], a = trains.find((t) => t.id === first) ?? trains[0], b = trains.find((t) => t.id === second);

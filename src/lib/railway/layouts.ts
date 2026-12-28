@@ -31,10 +31,10 @@ const LOFT_TRAINS: TrainChoice[] = [
 ];
 const WHITE = "White shapes mark space for platforms and buildings still to come.";
 
-function loft(id: LoftPlanId, about: string, labels: Layout["diagram"]["labels"], trains = LOFT_TRAINS): Layout {
+function loft(id: LoftPlanId, about: string, labels: Layout["diagram"]["labels"], trains = LOFT_TRAINS, title = "Drive the loft railway", note = WHITE, name = `Plan ${id.toUpperCase()}`): Layout {
   const plan = LOFT_PLANS[id];
   return {
-    plan, trains, name: `Plan ${id.toUpperCase()}`, title: "Drive the loft railway", about: `${about} ${WHITE}`,
+    plan, trains, name, title, about: `${about} ${note}`,
     views: [["board", "Whole loft"], ["lineside", "From the hatch"], ["cab", "In the cab"]],
     describe: `The loft in 3D with track plan ${id.toUpperCase()}: baseboards round the hatch, under a sloping roof. Drag to turn it, pinch to zoom, and drag two fingers up or down to tilt.`,
     diagram: {
@@ -51,6 +51,9 @@ export const LAYOUTS: Record<LayoutId, Layout> = {
     [byName("b12"), byName("j52"), ...LOFT_TRAINS.filter((t) => t.id !== "b12" && t.id !== "j52")]),
   b: loft("b", "Mum's loft at true size. Plan B has two circuits, so two trains can run without waiting for each other.", [["Station", 6, -58]]),
   c: loft("c", "Mum's loft at true size. Plan C is one circuit with a long passing loop, and needs the least new track.", [["Station", 6, -58], ["Yard", -22, 74]]),
+  d: loft("d", "Plan D: two tracks along a sea wall, with a beach, red cliffs, two tunnels, a pier and an estuary bridge. It uses plan B's track.", [["Beach", 0, -58], ["Estuary", -80, 4]], LOFT_TRAINS, "Drive the sea wall", "An idea for the loft, inspired by Dawlish and Teignmouth.", "Beach"),
+  e: loft("e", "Plan E: a single line through a mountain and round a curved viaduct, with a loch, a waterfall and a distillery. It needs its own track plan.", [["Mountain", 12, -72], ["Loch", -64, -8], ["Station", 0, 78]], LOFT_TRAINS, "Drive the mountain line", "An idea for the loft, inspired by Glenfinnan.", "Mountain"),
+  f: loft("f", "Plan F: a canal climbs three locks and crosses over the railway and a river on an aqueduct. It uses plan C's track.", [["River", 40, -58], ["Locks", -66, 0], ["Canal", 0, 68]], LOFT_TRAINS, "Drive the canal valley", "An idea for the loft, inspired by Avoncliff.", "Canal"),
   harbour: {
     plan: HARBOUR, name: "Harbour", title: "Drive the harbour railway",
     about: "An imagined layout, made up for this site. It is not a plan for the real one.",

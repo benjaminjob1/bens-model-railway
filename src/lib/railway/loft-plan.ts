@@ -38,7 +38,12 @@ function lay([x, y]: [number, number], heading: number, pieces: Piece[]): Pt[] {
 const LEFT: Piece[] = [["left", 438, 22.5], ["right", 438, 22.5]], RIGHT: Piece[] = [["right", 438, 22.5], ["left", 438, 22.5]];
 const bend = (side: "left" | "right", radius = 505): Piece => [side, radius, 90];
 
-export type LoftPlanId = "a" | "b" | "c";
+/** Plans whose track stands on a raised base, with scenery round it. D runs on plan B's track and F on plan C's. */
+export type ScenicId = "d" | "e" | "f";
+export type LoftPlanId = "a" | "b" | "c" | ScenicId;
+export const isScenic = (id: string): id is ScenicId => id === "d" || id === "e" || id === "f";
+/** How far the track base stands above the boards, in millimetres. */
+export const BASE: Record<LoftPlanId, number> = { a: 0, b: 0, c: 0, d: 40, e: 100, f: 40 };
 /** Where a signal stands on the boards, and the way its trains are heading in degrees. */
 export interface Post { x: number; y: number; heading: number }
 export interface LoftPlan extends Plan { posts: Post[] }
@@ -62,8 +67,8 @@ function planC(): LoftPlan {
 }
 
 /** Two circuits, one inside the other, joined by two crossovers. One siding. */
-function planB(): LoftPlan {
-  const signal = 1000, top = 1810, inner = 1743, west = 693.1, east = 1531.5;
+function planB(signal = 1000): LoftPlan {
+  const top = 1810, inner = 1743, west = 693.1, east = 1531.5;
   const outerRound = lay([west, top], 180, [bend("left"), ["straight", 670], bend("left"), ["straight", 838.4], bend("left"), ["straight", 670], bend("left")]);
   const outerTop = lay([east, top], 180, [["straight", 838.4]]);
   const across = lay([east, top], 180, LEFT), back = lay([1028.7, inner], 180, RIGHT);
@@ -128,4 +133,23 @@ function planA(): LoftPlan {
   };
 }
 
-export const LOFT_PLANS: Record<LoftPlanId, LoftPlan> = { a: planA(), b: planB(), c: planC() };
+/** One circuit through a mountain and over a viaduct, with a passing loop and a siding. */
+function planE(): LoftPlan {
+  const [x, y] = [272, 634.5], [sx, sy] = [1448, 1810.5], signal = 1500;
+  const shared = lay([x, y], -90, [bend("left"), ["straight", 671], bend("left"), ["straight", 671], bend("left")]);
+  const roads: [Pt[], Pt[]] = [
+    lay([sx, sy], 180, [["straight", 671], bend("left"), ["straight", 671]]),
+    lay([sx, sy], 180, [...LEFT, ["straight", 335.8], bend("left", 438), ["straight", 335.8], ...RIGHT]),
+  ];
+  const sidings = [lay([777.6, 1743.8], 0, [...RIGHT, ["straight", 503]])];
+  // On the last curve before the station.
+  const turn = Math.asin((signal - 1305.5) / 505), out = 505 * Math.cos(turn) + 1448;
+  return {
+    ...circuitWithLoop(shared, roads), track: [shared, ...roads, ...sidings], sidings,
+    signals: [{ section: "shared", at: (505 * Math.PI + 671 * 2 + 505 * turn) / 10, facing: 1 }], posts: [{ x: out + 48, y: signal + 18, heading: 90 + (turn * 180) / Math.PI }],
+    berths: [{ section: "road0", tail: 6 }, { section: "road1", tail: 6 }],
+  };
+}
+
+const circuit = planC();
+export const LOFT_PLANS: Record<LoftPlanId, LoftPlan> = { a: planA(), b: planB(), c: circuit, d: planB(1240), e: planE(), f: { ...circuit, crossing: undefined } };

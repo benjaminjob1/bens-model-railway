@@ -18,6 +18,9 @@ export class Kit {
   /** Later shapes are placed relative to this position. Several places nest, outermost first. */
   at(...places: Place[]) { this.frame = places.reduce((m, p) => m.multiply(matrixOf(p)), new THREE.Matrix4()); return this; }
 
+  /** Draws something in a place inside the present one, then goes back. */
+  within(place: Place, draw: () => void) { const { frame } = this; this.frame = frame.clone().multiply(matrixOf(place)); draw(); this.frame = frame; }
+
   add(source: THREE.BufferGeometry, colour: number, place: Place = {}) {
     const g = source.index ? source.toNonIndexed() : source.clone();
     for (const name of Object.keys(g.attributes)) if (name !== "position") g.deleteAttribute(name);

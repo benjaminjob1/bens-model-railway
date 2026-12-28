@@ -12,8 +12,8 @@ import type { Materials, Vehicle } from "./trains";
 /** Everything the layouts need to build themselves in detail. Fetched only when the realistic mode is turned on. */
 export interface Fine {
   kit(size?: number, soft?: number): Kit;
-  /** Names the surface that later shapes in a kit wear. */
-  as(kit: Kit, skin: Skin): Kit;
+  /** Names the surface that later shapes in a kit wear. With none, it follows from the colour. */
+  as(kit: Kit, skin?: Skin): Kit;
   material(options?: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial;
   land(geometry: THREE.BufferGeometry, skin: Skin): THREE.BufferGeometry;
   /** Swaps the shapes in a group for softened ones with this surface. */
@@ -27,6 +27,8 @@ export interface Fine {
   /** The inside of a coach, round eyes at the origin. */
   coach(material: THREE.Material, colour: number): CoachInside;
   boat(kit: Kit, colour: number, mast: boolean): void;
+  /** The same boat where a kit in millimetres stands. `size` is how many millimetres one of its centimetres takes up. */
+  boatAt(kit: Kit, colour: number, mast: boolean, size: number, y?: number): void;
   /** Something from beside the line. A pole takes its number of arms in place of a colour. */
   lineside(kit: Kit, glass: Kit, what: Lineside, colour?: number): void;
   track(lines: Pt[][], railY: number, group: THREE.Group): void;
@@ -51,7 +53,8 @@ export function createFine(): { materials: Materials; dispose(): void } {
         o.material = paint;
       });
     },
-    house, platform, person, car, wheel, boat, lineside, coach: coachInside,
+    house, platform, person, car, wheel, boat, lineside,
+    boatAt(kit, colour, mast, size, y = 0) { kit.within({ scale: size, y }, () => boat(kit, colour, mast)); }, coach: coachInside,
     track: (lines, railY, group) => track(lines, railY, group, paint),
     plant: (kind, places, tints) => nursery.plant(kind, places, tints),
     train: buildFine,
