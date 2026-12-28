@@ -1,60 +1,25 @@
 import type { Metadata } from "next";
-import { Inter, Playfair_Display } from "next/font/google";
+import { Cabin } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
-import Script from "next/script";
+import { THEME_SCRIPT } from "@/lib/theme-script";
 import "./globals.css";
-import DisclaimerBanner from "@/components/DisclaimerBanner";
-import MotionPreferences from "@/components/MotionPreferences";
-import SoundPreferences from "@/components/SoundPreferences";
-import { SoundProvider } from "@/context/SoundContext";
 
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-});
-
-const playfair = Playfair_Display({
-  subsets: ["latin"],
-  variable: "--font-playfair",
-});
+// Cabin follows Gill Sans and Johnston, the lettering of British railway signs.
+const cabin = Cabin({ subsets: ["latin"], axes: ["wdth"], variable: "--font-cabin" });
 
 export const metadata: Metadata = {
   title: "Ben's Model Railway",
-  description:
-    "A life-size railway in miniature — 00 gauge model railway project featuring real-life-inspired locations",
-  keywords: ["model railway", "00 gauge", "railway modelling", "Fusion 360"],
+  description: "A 00 gauge model railway inspired by Cornwall and Devon. Drive a train round it in 3D and follow the build.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className="scroll-smooth">
+    <html lang="en" className={cabin.variable} suppressHydrationWarning>
       <head>
-        <Script
-          type="module"
-          strategy="afterInteractive"
-          src="https://ajax.googleapis.com/ajax/libs/model-viewer/3.5.0/model-viewer.min.js"
-        />
-        <link
-          rel="icon"
-          href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚂</text></svg>"
-        />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚂</text></svg>" />
       </head>
-      <body
-        className={`${inter.variable} ${playfair.variable} font-body bg-railway-bg text-railway-text antialiased`}
-      >
-        <MotionPreferences>
-          <DisclaimerBanner />
-          <SoundProvider>
-            <SoundPreferences />
-            {children}
-          </SoundProvider>
-        </MotionPreferences>
-        <Analytics />
-      </body>
+      <body>{children}<Analytics /></body>
     </html>
   );
 }

@@ -1,104 +1,79 @@
+// Browser checks. Needs the built site running at http://localhost:3000 (npm run build && npm start).
 const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
+const URL = 'http://localhost:3000';
+const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/pw-browsers/chromium'].find(p => fs.existsSync(p));
+
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), args: ['--no-sandbox'] });
-  const results = [];
-  const { mirrorTrackPath } = await import('../src/lib/trackGeometry.ts');
-  const arc = 'M 45 200 A 355 165 0 0 1 755 200';
-  assert.equal(mirrorTrackPath(arc), 'M 755 200 A 355 165 0 0 0 45 200');
-  assert.equal(mirrorTrackPath(mirrorTrackPath(arc)), arc);
-  results.push({ name: 'Mirrored track retains arc radii and reverses sweep', passed: true });
-  async function check(name, run, setup) {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
-    page.setDefaultTimeout(10000);
-    // Interaction regressions stay deterministic when third-party assets are slow.
-    await page.route('**/*', route => {
-      const request = route.request();
-      if (!request.url().startsWith('http://localhost:3000') || request.resourceType() === 'image') return route.abort();
-      return route.continue();
-    });
-    await page.addInitScript(() => {
-      window.audioCalls = [];
-      HTMLMediaElement.prototype.play = function () { window.audioCalls.push(this.src); return Promise.resolve(); };
-      HTMLMediaElement.prototype.pause = function () {};
-    });
-    if (setup) await page.addInitScript(setup);
-    try { await page.goto('http://localhost:3000', { waitUntil: 'domcontentloaded' }); await run(page); results.push({ name, passed: true }); }
-    catch (error) { results.push({ name, passed: false, error: error.message }); }
-    await page.close();
-  }
-  await check('Mute closes consent and keeps audio silent', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click();
-    await page.waitForTimeout(500);
-    assert.equal(await page.getByRole('button', { name: /^🔊 Play Sounds$/ }).count(), 0);
-    assert.deepEqual(await page.evaluate(() => window.audioCalls), []);
-    await page.reload();
-    await page.waitForTimeout(500);
-    assert.equal(await page.getByRole('button', { name: /^🔊 Play Sounds$/ }).count(), 0);
-  });
-  await check('Dismissed disclaimer removes navigation gap', async page => {
-    await page.getByRole('button', { name: /^🔊 Play Sounds$/ }).click();
-    await page.getByRole('button', { name: 'Dismiss disclaimer' }).click();
-    await page.waitForTimeout(800);
-    assert.equal(await page.locator('nav').first().evaluate(el => Math.round(el.getBoundingClientRect().top)), 0);
-  });
-  await check('Muted preference applies to Real Railways', async page => {
-    await page.waitForTimeout(500);
-    await page.goto('http://localhost:3000/real-railways', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
-    await page.getByRole('link', { name: 'Hayle Area' }).click();
-    assert.deepEqual(await page.evaluate(() => window.audioCalls), []);
-  }, () => localStorage.setItem('railway-sound-muted', 'true'));
-  await check('Site works when browser storage is blocked', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click({ timeout: 10000 });
-    await page.waitForTimeout(500);
-    assert.equal(await page.getByRole('button', { name: /^🔊 Play Sounds$/ }).count(), 0);
-    await page.getByRole('button', { name: 'Dismiss disclaimer' }).click();
-  }, () => { Storage.prototype.getItem = () => { throw new DOMException('Blocked', 'SecurityError'); }; Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError'); }; });
-  await check('Keyboard gallery and mobile navigation work', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click();
-    await page.getByRole('button', { name: 'Dismiss disclaimer' }).click();
-    await page.getByRole('button', { name: 'Open navigation' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Close navigation' }).getAttribute('aria-expanded'), 'true');
-    await page.locator('#mobile-navigation').getByRole('link', { name: '3D Renders' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Open navigation' }).getAttribute('aria-expanded'), 'false');
-    const image = page.getByRole('button', { name: /^View / }).first();
-    await image.focus(); await page.keyboard.press('Enter');
-    await page.getByRole('dialog').waitFor();
-    await page.keyboard.press('Escape');
-    await page.getByRole('dialog').waitFor({ state: 'detached' });
-    assert.equal(await image.evaluate(el => document.activeElement === el), true);
-  });
-  await check('Touch toggles each signal exactly once', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click();
-    const signal = page.getByRole('button', { name: 'Toggle signal sig-1', exact: true });
-    await signal.tap();
-    assert.equal(await signal.getAttribute('aria-pressed'), 'true');
-    await signal.tap();
-    assert.equal(await signal.getAttribute('aria-pressed'), 'false');
-    assert.deepEqual(await page.evaluate(() => window.audioCalls), []);
-  });
-  await check('Both pages render without hydration errors or horizontal overflow', async page => {
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
+  async function check(name, run, options = {}) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...options.context });
+    const page = await context.newPage();
     const errors = [];
-    page.on('console', message => { if (message.type() === 'error' && /hydrat|didn.t match/i.test(message.text())) errors.push(message.text()); });
-    page.on('pageerror', error => errors.push(error.message));
-    for (const path of ['/', '/real-railways']) {
-      await page.goto('http://localhost:3000' + path, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(800);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    }
-    assert.deepEqual(errors, []);
-  }, () => localStorage.setItem('railway-sound-muted', 'true'));
-  await check('3D model failures have a clear retry path', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click();
-    await page.locator('model-viewer').evaluate(el => el.dispatchEvent(new Event('error')));
-    await page.getByRole('button', { name: 'Retry 3D model' }).waitFor();
-    await page.getByRole('button', { name: 'Retry 3D model' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Retry 3D model' }).count(), 0);
-  });
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', m => { if (m.type() === 'error' && !/_vercel|Failed to load resource|WebGL/.test(m.text())) errors.push(m.text()); });
+    await page.addInitScript(() => { window.played = []; HTMLMediaElement.prototype.play = function () { window.played.push(this.src); return Promise.resolve(); }; });
+    if (options.setup) await page.addInitScript(options.setup);
+    try { await page.goto(URL); await run(page); assert.deepEqual(errors, []); return { name, passed: true }; }
+    catch (error) { return { name, passed: false, error: error.message }; }
+    finally { await context.close(); }
+  }
+  const ready = page => page.waitForSelector('canvas[data-ready="true"]', { timeout: 30000 });
+  const mph = page => page.locator('output').innerText().then(parseFloat);
+
+  const results = [
+    await check('Train runs, stops, and nothing plays until asked', async page => {
+      await ready(page);
+      await page.waitForFunction(() => parseFloat(document.querySelector('output').textContent) > 5, null, { timeout: 20000 });
+      await page.getByRole('button', { name: 'Stop', exact: true }).click();
+      await page.waitForFunction(() => parseFloat(document.querySelector('output').textContent) === 0, null, { timeout: 20000 });
+      assert.deepEqual(await page.evaluate(() => window.played), []);
+      await page.getByRole('button', { name: 'Whistle' }).click();
+      assert.match((await page.evaluate(() => window.played)).join(), /whistle/);
+    }),
+    await check('Controller works from the keyboard and levers report their state', async page => {
+      await ready(page);
+      const controller = page.getByRole('slider', { name: 'Controller' });
+      await controller.focus();
+      await page.keyboard.press('Home');
+      assert.equal(await controller.getAttribute('aria-valuetext'), '60% reverse');
+      await page.getByRole('button', { name: /Signal/ }).click();
+      assert.match(await page.getByRole('button', { name: /Signal/ }).innerText(), /Danger/);
+      await page.getByRole('button', { name: /Points/ }).click();
+      assert.match(await page.getByRole('button', { name: /Points/ }).innerText(), /Platform 2/);
+      await page.getByText('In the cab').click();
+      assert.equal(await page.getByRole('radio', { name: 'In the cab' }).isChecked(), true);
+    }),
+    await check('Reduced motion starts with the train parked', async page => {
+      await ready(page);
+      await page.waitForTimeout(1000);
+      assert.equal(await mph(page), 0);
+      assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).count(), 1);
+    }, { context: { reducedMotion: 'reduce' } }),
+    await check('Night is remembered on both pages, and nothing overflows', async page => {
+      await page.getByRole('button', { name: 'Night' }).click();
+      for (const path of ['/', '/real-railways']) {
+        await page.goto(URL + path);
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      }
+    }),
+    await check('Map follows the line being read', async page => {
+      await page.goto(URL + '/real-railways');
+      await page.getByRole('link', { name: 'Helston branch' }).click();
+      await page.waitForFunction(() => document.querySelector('.guide-map nav a[aria-current]')?.textContent === 'Helston branch', null, { timeout: 8000 });
+    }, { context: { viewport: { width: 1280, height: 800 } } }),
+    await check('Site works when browser storage is blocked', async page => {
+      await page.getByRole('button', { name: 'Night' }).click();
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');
+    }, { setup: () => { Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new DOMException('Blocked', 'SecurityError'); }; } }),
+    await check('Without WebGL the page explains itself', async page => {
+      await page.getByText('needs WebGL').waitFor({ timeout: 15000 });
+    }, { setup: () => { HTMLCanvasElement.prototype.getContext = () => null; } }),
+  ];
   await browser.close();
   console.log(JSON.stringify(results, null, 2));
-  if (results.some(result => !result.passed)) process.exitCode = 1;
+  if (results.some(r => !r.passed)) process.exitCode = 1;
 })();
