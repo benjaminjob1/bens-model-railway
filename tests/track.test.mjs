@@ -6,6 +6,7 @@ import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
 import { SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
 import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
 import { clockText, hourFor, hoursPassed, skyAt } from "../src/lib/railway/clock.ts";
+import { PLANES, THROW, coverage, lens, meets, ray, seen } from "../src/lib/railway/projector-plan.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
@@ -219,4 +220,27 @@ test("Day follows night smoothly, with the lamps on from dusk to dawn", () => {
   for (const light of [0, 0.3, 0.5, 0.9, 1]) assert.ok(Math.abs(skyAt(hourFor(light)).light - light) < 0.01);
   assert.equal(hoursPassed(120, 2), 24);
   assert.deepEqual([0, 6.51, 23.99, 24].map(clockText), ["00:00", "06:30", "23:55", "00:00"]);
+});
+
+test("One projector fills most of the wall it is aimed at, and never all of them", () => {
+  for (const aim of ["end", "left", "right"]) {
+    const share = coverage(aim), { from, half } = lens(aim);
+    assert.ok(Math.abs(1 / (2 * half[0]) - THROW) < 1e-9 && Math.abs(half[0] / half[1] - 16 / 9) < 1e-9, "a real picture shape");
+    for (const p of PLANES) assert.ok(p.n[0] * from[0] + p.n[1] * from[1] + p.n[2] * from[2] < p.d - 8, `room for the projector by the ${p.name}`);
+    assert.ok(share[aim] > 0.65, `${aim} is ${share[aim]}`);
+    assert.ok(share.whole > 0.25 && share.whole < 0.5, `${share.whole} of everything`);
+  }
+  assert.equal(coverage("left").right, 0, "nothing reaches the wall behind it");
+  assert.ok(Math.abs(coverage("left").left - coverage("right").right) < 0.02);
+});
+
+test("Light from the projector lands on a wall, and that spot is back where it was in the picture", () => {
+  for (const aim of ["end", "left", "right"]) for (const u of [-0.9, 0, 0.7]) for (const v of [-0.8, 0.1, 0.9]) {
+    const l = lens(aim), hit = meets(l.from, ray(l, u, v));
+    if (!hit) continue;
+    const back = seen(l, hit.at);
+    assert.ok(Math.abs(back[0] - u) < 1e-6 && Math.abs(back[1] - v) < 1e-6);
+    for (const p of PLANES) assert.ok(p.n[0] * hit.at[0] + p.n[1] * hit.at[1] + p.n[2] * hit.at[2] <= p.d + 1e-6, "inside the loft");
+  }
+  assert.equal(meets([0, 50, 0], [0, 0, 1]), null, "the open side has no wall");
 });
