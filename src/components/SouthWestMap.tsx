@@ -11,14 +11,15 @@ const land = `M${COAST.split(" ").map((p) => { const [lon, lat] = p.split(",").m
 const route = (stops: Stop[]) => `M${stops.map((s) => `${px(s.at[1])} ${py(s.at[0])}`).join("L")}`;
 const offset = { n: [0, -14, "middle"], s: [4, 28, "start"], e: [13, 7, "start"], w: [-13, 7, "end"], bay: [2, 44, "start"] } as const;
 
-const STRIP = { width: 220, height: 80, margin: 14 };
+// The line sits in the left part, clear of the button on the right.
+const STRIP = { width: 220, line: 148, height: 80, margin: 14 };
 
 /** A small map without names, moved in on one line. */
 export function LineStrip({ active }: { active: string }) {
   const points = LINES.find((l) => l.id === active)!.stops.map((s) => [px(s.at[1]), py(s.at[0])]);
   const [xs, ys] = [0, 1].map((i) => points.map((p) => p[i])), [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const scale = Math.min((STRIP.width - STRIP.margin * 2) / (x1 - x0), (STRIP.height - STRIP.margin * 2) / (y1 - y0), 0.7);
-  const move = `translate(${STRIP.width / 2 - ((x0 + x1) / 2) * scale}px, ${STRIP.height / 2 - ((y0 + y1) / 2) * scale}px) scale(${scale})`;
+  const scale = Math.min((STRIP.line - STRIP.margin * 2) / (x1 - x0), (STRIP.height - STRIP.margin * 2) / (y1 - y0), 0.7);
+  const move = `translate(${STRIP.line / 2 - ((x0 + x1) / 2) * scale}px, ${STRIP.height / 2 - ((y0 + y1) / 2) * scale}px) scale(${scale})`;
   return (
     <svg className="strip" viewBox={`0 0 ${STRIP.width} ${STRIP.height}`} aria-hidden="true">
       <g style={{ transform: move }}>

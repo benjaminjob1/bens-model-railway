@@ -119,14 +119,21 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByRole('link', { name: 'Helston branch' }).click();
       await page.waitForFunction(() => document.querySelector('.guide-map nav a[aria-current]')?.textContent === 'Helston branch', null, { timeout: 8000 });
     }, { context: { viewport: { width: 1280, height: 800 } } }),
-    await check('On a phone the map leaves only a slim strip, which follows and picks the line', async page => {
+    await check('On a phone a slim strip stands in for the map once it is gone, picks the line, and leads back', async page => {
       await page.goto(URL + '/real-railways');
-      const line = page.getByRole('combobox', { name: 'Line' });
+      const line = page.getByRole('combobox', { name: 'Line' }), back = page.getByRole('button', { name: 'Back to the full map' });
+      assert.equal(await line.count(), 0);
+      await page.locator('.guide-map').scrollIntoViewIfNeeded();
+      assert.equal(await line.count(), 0, 'hidden while the full map is in view');
+      await page.evaluate(() => scrollTo({ top: 2000, behavior: 'instant' }));
       await line.selectOption({ label: 'Helston branch' });
       await page.waitForFunction(() => Math.abs(document.getElementById('helston').getBoundingClientRect().top - 80) < 3, null, { timeout: 8000 });
       assert.equal(await line.inputValue(), 'helston');
       assert.ok((await page.locator('.guide-strip').boundingBox()).height <= 82);
       assert.ok(await page.evaluate(() => document.querySelector('.guide-map').getBoundingClientRect().bottom < 0));
+      await back.click();
+      await page.waitForFunction(() => { const r = document.querySelector('.guide-map').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, null, { timeout: 8000 });
+      await back.waitFor({ state: 'hidden' });
     }),
     await check('Site works when browser storage is blocked', async page => {
       await page.getByRole('button', { name: 'Night' }).click();
