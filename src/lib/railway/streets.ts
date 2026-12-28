@@ -134,10 +134,9 @@ function buildPeople(m: Materials, count: number) {
   }, done() { for (const p of Object.values(parts)) p.instanceMatrix.needsUpdate = true; } };
 }
 
-/** The magnets hidden under the surface, drawn over everything so that they can be seen. */
+/** The magnets hidden under the surface, drawn just above it so that they can be seen. */
 function buildChain(length: number) {
-  const count = Math.floor(length / 1.5), mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), new THREE.MeshBasicMaterial({ color: 0xffc21a, transparent: true, opacity: 0.9, depthTest: false, toneMapped: false }), count);
-  mesh.renderOrder = 5;
+  const count = Math.floor(length / 1.5), mesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), new THREE.MeshBasicMaterial({ color: 0xffc21a, toneMapped: false }), count);
   mesh.frustumCulled = false;
   return { mesh, count };
 }

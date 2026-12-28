@@ -110,6 +110,7 @@ html.filled { overflow: hidden; }
 .box-train option:disabled { color: var(--cream-soft); }
 .stage-note { padding: 1rem max(1.25rem, calc((100% - 72rem) / 2)); background: var(--page); color: var(--soft); }
 .box-levers { display: grid; grid-template-columns: repeat(6, 3.4rem); gap: .5rem; }
+.box-time { flex: none; min-width: 3.6rem; text-align: right; font-variant-numeric: tabular-nums; }
 .box-levers button { grid-column: span 2; } .box-levers .points { grid-column: 1 / -1; } .box-levers[data-many="true"] .points { grid-column: span 3; }
 .box-light { grid-column: 1 / -1; display: flex; align-items: center; gap: .9rem; min-height: 2.75rem; color: var(--cream-soft); } .box-light input { flex: 1; min-width: 0; height: 2.75rem; margin: 0; accent-color: var(--gorse); touch-action: pan-y; }
 .box-levers button { min-height: 3.4rem; padding: .35rem .75rem; text-align: left; line-height: 1.25; background: var(--choc-deep); border: 1px solid var(--choc-line); border-radius: .5rem; }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { DAY_LENGTHS, clockText, hourFor, skyAt } from "@/lib/railway/clock";
 import type { Frame, Railway } from "@/lib/railway/engine";
 import { LAYOUTS, canPair, type LayoutId, type Seat, type TrainChoice, type View } from "@/lib/railway/layouts";
 import type { Option, Pt, Waiting } from "@/lib/railway/network";
@@ -13,7 +14,7 @@ const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
 const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === points.length - 1).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
 const WAITING = { gates: "Waiting for the crossing gates", signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
-interface Lighting { light: number; lamps: boolean }
+interface Lighting { light: number; lamps: boolean; /** Lets the clock run the light and lamps, a day in this many minutes. */ cycle: boolean; dayLength: number }
 interface Look { realistic: boolean; interior: boolean; seat: Seat; /** Nothing over the picture but a button to bring the controls back. */ bare: boolean; /** All the controls rather than the main ones. */ more: boolean; /** Cameras, seats, zoom and the rest, over the picture. */ tools: boolean; /** How cars and people move: by magnets under the road or by themselves. */ road: number; movement: Movement; people: boolean; magnets: boolean }
 const SEATS: [Seat, string][] = [["driver", "Driver"], ["second", "Second seat"], ["passenger", "Passenger"], ["outside", "Outside"]];
 
@@ -23,7 +24,9 @@ export default function RailwayStage() {
   const night = useNight();
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
-  const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night };
+  const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night, cycle: false, dayLength: chosen?.dayLength ?? DAY_LENGTHS.usual };
+  // The time the cycle has reached, which carries on when the layout changes.
+  const hour = useRef(11);
   // Fills the window by itself, because iPhones only let videos go full screen. Elsewhere the browser's own bars go too.
   const [full, setFull] = useState(false);
   const fill = (on: boolean) => {
@@ -52,13 +55,13 @@ export default function RailwayStage() {
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
       <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })}
-        full={full} onFull={fill} onLayout={setLayout} />
+        hour={hour} full={full} onFull={fill} onLayout={setLayout} />
     </>
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets }, onLook, full, onFull, onLayout }: {
-  layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
+function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, dayLength }, hour, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets }, onLook, full, onFull, onLayout }: {
+  layout: LayoutId; hour: React.RefObject<number>; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
   full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void;
 }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
@@ -74,7 +77,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const [driving, setDriving] = useState(0);
   const [clear, setClear] = useState(true);
   const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
-  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], zoom: 1, above: false });
+  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; /** Time of day to five minutes, in hours. */ hour: number | null; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], hour: null, zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
   const calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
@@ -87,7 +90,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const parked = calm && !moved, power = parked ? 0 : throttles[driving];
 
   useEffect(() => {
-    let gone = false;
+    let gone = false, told = 0;
     const onFrame = (f: Frame) => {
       f.trains.forEach(({ vehicles }, n) => {
         const dots = marks.current?.children[n]?.children;
@@ -101,7 +104,11 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
       if (speedText.current && speedText.current.textContent !== mph) speedText.current.textContent = mph;
       if (engineSound.current) engineSound.current.volume = Math.min(0.35, Math.max(...f.trains.map((t) => t.mph)) / 160);
       const waiting = f.trains.map((t) => t.waiting), coaches = f.trains.map((t) => t.coaches);
-      setLive((old) => (JSON.stringify([old.points, old.waiting, old.coaches, old.zoom, old.above]) === JSON.stringify([f.points, waiting, coaches, f.zoom, f.above]) ? old : { points: { ...f.points }, waiting, coaches, zoom: f.zoom, above: f.above }));
+      if (f.hour !== null) hour.current = f.hour;
+      // The panel follows the clock three times a second.
+      const due = f.hour === null || performance.now() - told > 330;
+      if (due) told = performance.now();
+      setLive((old) => { const time = due ? f.hour : old.hour; return JSON.stringify([old.points, old.waiting, old.coaches, old.hour, old.zoom, old.above]) === JSON.stringify([f.points, waiting, coaches, time, f.zoom, f.above]) ? old : { points: { ...f.points }, waiting, coaches, hour: time, zoom: f.zoom, above: f.above }; });
     };
     import("@/lib/railway/engine").then(({ Railway }) => {
       if (gone || !canvas.current) return;
@@ -109,7 +116,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
       setStatus("ready");
     }).catch(() => { if (!gone) setStatus("failed"); });
     return () => { gone = true; railway.current?.dispose(); railway.current = null; };
-  }, [layout]);
+  }, [layout, hour]);
 
   useEffect(() => {
     const r = railway.current;
@@ -131,7 +138,13 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     r.setTraffic(traffic / 100, movement);
     Object.assign(r.shown, { people, magnets });
   }, [status, traffic, movement, people, magnets]);
-  useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
+  useEffect(() => {
+    const r = railway.current;
+    if (!r || status !== "ready") return;
+    r.hour = hour.current;
+    r.setCycle(cycle ? dayLength : null);
+    if (!cycle) r.setLight(setLight / 100, setLamps);
+  }, [status, setLight, setLamps, cycle, dayLength, hour]);
   // Building the detailed railway takes a moment, so say so before it starts.
   const [building, setBuilding] = useState(false);
   useEffect(() => {
@@ -185,6 +198,9 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     setRunning([first.id, partner(first)!.id]);
   };
 
+  // What the clock makes of the light, or what was chosen by hand. Taking hold of either stops the clock.
+  const time = cycle ? live.hour : null, sky = time === null ? null : skyAt(time), light = sky ? Math.round(sky.light * 100) : setLight, lamps = sky ? sky.lamps : setLamps;
+  const startDay = () => { if (cycle) return onLight({ cycle: false, light, lamps }); hour.current = hourFor(setLight / 100); onLight({ cycle: true }); };
   const coaches = live.coaches[driving] ?? false, riding = seat === "passenger" && !coaches ? "driver" : seat;
   const waiting = live.waiting[driving], locked = plan.levers.some(({ id }) => levers[id] !== live.points[id]);
   const message = waiting ? WAITING[waiting] : locked ? "Points locked until the train is clear" : power === 0 ? "Stopped" : power < 0 ? "Running in reverse" : "Line clear";
@@ -252,10 +268,12 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
         </div>
 
         <div className="box-levers" data-many={plan.levers.length > 1}>
-          <label className="box-light"><span>Light</span><input type="range" min={0} max={100} step={1} value={light} aria-valuetext={light < 20 ? "Night" : light < 75 ? "Sunset" : "Day"} onChange={(e) => onLight({ light: Number(e.target.value) })} /></label>
+          <label className="box-light"><span>Light</span><input type="range" min={0} max={100} step={1} value={light} aria-valuetext={light < 20 ? "Night" : light < 75 ? "Sunset" : "Day"} onChange={(e) => onLight({ light: Number(e.target.value), lamps, cycle: false })} /></label>
+          {cycle && <label className="box-light"><span>Day length</span><input type="range" min={DAY_LENGTHS.shortest} max={DAY_LENGTHS.longest} step={0.5} value={dayLength} aria-valuetext={`${dayLength} minutes`} onChange={(e) => onLight({ dayLength: Number(e.target.value) })} /><span className="box-time">{dayLength} min</span></label>}
+          <button type="button" onClick={startDay} aria-pressed={cycle}><b>Day cycle</b><span>{time === null ? "Off" : clockText(time)}</span></button>
           <button type="button" onClick={() => setClear(!clear)} aria-pressed={!clear}><b>{plan.signals.length > 1 ? "Signals" : "Signal"}</b><span data-tone={clear ? "clear" : "danger"}>{clear ? "Clear" : "Danger"}</span></button>
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
-          <button type="button" onClick={() => onLight({ lamps: !lamps })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
+          <button type="button" onClick={() => onLight({ light, lamps: !lamps, cycle: false })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
           {(streets || people) && <label className="box-light"><span>{streets ? "Road speed" : "Walking speed"}</span><input type="range" min={0} max={100} step={1} value={traffic} aria-valuetext={traffic ? `${traffic}%` : "Stopped"} onChange={(e) => { setRoadMoved(true); onLook({ road: Number(e.target.value) }); }} /></label>}
           <button type="button" onClick={() => onLook({ movement: movement === "magnet" ? "life" : "magnet" })}><b>Movement</b><span>{movement === "magnet" ? "Magnets" : "Real life"}</span></button>
           <button type="button" onClick={() => onLook({ people: !people })} aria-pressed={people}><b>People</b><span>{people ? "Moving" : streets ? "Off" : "Still"}</span></button>

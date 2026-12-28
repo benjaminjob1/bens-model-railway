@@ -5,6 +5,7 @@ import { HARBOUR } from "../src/lib/railway/track.ts";
 import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
 import { SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
 import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
+import { clockText, hourFor, hoursPassed, skyAt } from "../src/lib/railway/clock.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
@@ -203,4 +204,19 @@ test("People walk apart, or glide evenly spaced on the magnets, and everything s
     t.tick(1 / 30, false);
     assert.equal(JSON.stringify([t.cars.map((c) => c.s), t.walkers.map((w) => Math.round(w.s * 100))]), at);
   }
+});
+
+test("Day follows night smoothly, with the lamps on from dusk to dawn", () => {
+  let before = skyAt(24);
+  for (let h = 0; h < 24; h += 0.01) {
+    const now = skyAt(h);
+    assert.ok(now.light >= 0 && now.light <= 1 && Math.abs(now.light - before.light) < 0.02, `light jumps at ${h}`);
+    assert.ok(Math.hypot(...now.from.map((v, i) => v - before.from[i])) < 2 && now.from[1] > 60, `the sun jumps at ${h}`);
+    before = now;
+  }
+  assert.deepEqual([0, 5, 12, 23].map((h) => [skyAt(h).light, skyAt(h).lamps]), [[0, true], [0, true], [1, false], [0, true]]);
+  assert.ok(skyAt(7).from[0] > 100 && skyAt(19.5).from[0] < -100);
+  for (const light of [0, 0.3, 0.5, 0.9, 1]) assert.ok(Math.abs(skyAt(hourFor(light)).light - light) < 0.01);
+  assert.equal(hoursPassed(120, 2), 24);
+  assert.deepEqual([0, 6.51, 23.99, 24].map(clockText), ["00:00", "06:30", "23:55", "00:00"]);
 });

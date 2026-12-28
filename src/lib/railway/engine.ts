@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { hoursPassed, skyAt } from "./clock";
 import { LAYOUTS, type LayoutId, type Seat, type View } from "./layouts";
 import { Network, scaleMph, type Option, type Pt, type Run, type Waiting } from "./network";
 import type { Materials, Vehicle } from "./trains";
@@ -11,6 +12,8 @@ export interface Frame {
   trains: { mph: number; waiting: Waiting; vehicles: Pt[]; /** Whether anyone can ride in it. */ coaches: boolean }[];
   points: Record<string, Option>;
   zoom: number;
+  /** Time of day, while the day and night cycle runs. */
+  hour: number | null;
   /** Looking straight down. */
   above: boolean;
 }
@@ -63,6 +66,9 @@ export class Railway {
   private pace = 0.016;
   private light = 1;
   private lampsOn = false;
+  /** Minutes in a day of the day and night cycle, or none when it is off, and the time it has reached. */
+  private dayLength: number | null = null;
+  hour = 11;
   private azimuth: number;
   /** Where the view is turning to by itself, if anywhere. */
   private turnTo: number | null = null;
@@ -210,8 +216,11 @@ export class Railway {
     if (tilt) this.tilt = this.tiltTo = THREE.MathUtils.clamp(this.tilt + tilt, LEVEL, ABOVE);
   }
 
+  /** Runs the light by the clock, a day in this many minutes, or leaves it to be set by hand. */
+  setCycle(dayLength: number | null) { this.dayLength = dayLength; }
+
   /** Sets the light from 0, after dark, through sunset to 1, full day. The lamps and headlights are switched on their own. */
-  setLight(light: number, lampsOn: boolean) {
+  setLight(light: number, lampsOn: boolean, from?: [number, number, number]) {
     this.light = light;
     this.lampsOn = lampsOn;
     const low = light < 0.5 ? 0 : 1, t = light * 2 - low, a = LIGHT[low], b = LIGHT[low + 1], blend = (x: number, y: number) => THREE.MathUtils.lerp(x, y, t);
@@ -225,6 +234,7 @@ export class Railway {
     if (this.realistic) this.sun.intensity *= 1.15;
     this.scene.environmentIntensity = 0.06 + light * 0.2;
     this.from.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
+    if (from) this.from.set(...from);
     this.sun.position.copy(this.from).add(this.sun.target.position);
     // Detailed glass is clear, so only a little of the light inside catches it.
     this.materials.glass.emissiveIntensity = lampsOn ? (this.materials.fine ? 0.7 : 1.5) : 0;
@@ -410,6 +420,11 @@ export class Railway {
       return placed;
     });
     this.fade(dt);
+    if (this.dayLength) {
+      this.hour = (this.hour + hoursPassed(dt, this.dayLength)) % 24;
+      const { light, lamps, from } = skyAt(this.hour);
+      this.setLight(light, lamps, from);
+    }
 
     this.armAngle += ((network.signalClear ? 0.85 : 0) - this.armAngle) * Math.min(1, dt * 7);
     plan.signals.forEach((_, i) => {
@@ -418,7 +433,7 @@ export class Railway {
     });
 
     this.aim(dt);
-    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i], coaches: t.vehicles.some((v) => v.seats) })), points: network.points, zoom: this.zoomTo, above: (this.tiltTo ?? 0) > 1.45 });
+    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i], coaches: t.vehicles.some((v) => v.seats) })), points: network.points, zoom: this.zoomTo, hour: this.dayLength ? this.hour : null, above: (this.tiltTo ?? 0) > 1.45 });
   }
 
   private aim(dt: number) {

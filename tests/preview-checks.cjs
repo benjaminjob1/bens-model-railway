@@ -4,7 +4,7 @@ const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
-const URL = 'http://localhost:3000';
+const URL = `http://localhost:${process.env.PORT || 3000}`;
 const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/pw-browsers/chromium'].find(p => fs.existsSync(p));
 
 (async () => {
@@ -124,6 +124,53 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByRole('button', { name: 'Night' }).click();
       assert.equal(await light.inputValue(), '0');
     }),
+    await check('Cars and people can be controlled, and their magnets shown', async page => {
+      await opened(page);
+      const button = name => page.locator('.box').getByRole('button', { name }), road = page.getByRole('slider', { name: 'Road speed' });
+      assert.equal(await road.getAttribute('aria-valuetext'), '45%');
+      await road.fill('0');
+      assert.equal(await road.getAttribute('aria-valuetext'), 'Stopped');
+      await road.fill('80');
+      await button('People').click();
+      assert.match(await button('People').innerText(), /Moving/);
+      await button('Magnet track').click();
+      assert.match(await button('Magnet track').innerText(), /Shown/);
+      await page.waitForTimeout(400);
+      await button('Movement').click();
+      assert.match(await button('Movement').innerText(), /Real life/);
+      assert.ok(await button('Magnet track').isDisabled(), 'nobody uses magnets in real life');
+      await page.waitForTimeout(400);
+      await page.getByText('Harbour', { exact: true }).click();
+      await ready(page);
+      assert.equal(await road.count(), 0, 'no roads there');
+      assert.equal(await page.getByRole('slider', { name: 'Walking speed' }).inputValue(), '80');
+      await button('People').click();
+      assert.match(await button('People').innerText(), /Still/);
+    }),
+    await check('The day cycle runs the light and lamps, carries on across layouts, and stops when either is changed', async page => {
+      await opened(page);
+      const day = page.getByRole('button', { name: 'Day cycle' }), light = page.getByRole('slider', { name: 'Light' }), length = page.getByRole('slider', { name: 'Day length' });
+      const time = async () => { const [, h, m] = (await day.innerText()).match(/(\d\d):(\d\d)/); return h * 60 + +m; };
+      assert.equal(await length.count(), 0);
+      assert.match(await day.innerText(), /Off/);
+      await light.fill('50');
+      await day.click();
+      await length.fill('1');
+      await page.waitForFunction(() => Number(document.querySelector('.box-light input').value) === 0, null, { timeout: 40000 });
+      assert.match(await page.getByRole('button', { name: /Lamps/ }).innerText(), /On/);
+      const before = await time();
+      await page.getByText('Plan B', { exact: true }).click();
+      await ready(page);
+      await page.waitForFunction(() => /\d\d:\d\d/.test(document.querySelector('.box-levers').innerText));
+      const gone = (await time() - before + 1440) % 1440;
+      assert.ok(gone < 600, `the clock went on by ${gone} minutes`);
+      await light.fill('70');
+      assert.match(await day.innerText(), /Off/);
+      assert.equal(await light.inputValue(), '70');
+      await day.click();
+      await page.getByRole('button', { name: /Lamps/ }).click();
+      assert.match(await day.innerText(), /Off/);
+    }),
     await check('The cab interior and realistic mode turn on and off, and stay on when the layout changes', async page => {
       await ready(page);
       await options(page);
@@ -183,7 +230,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
         const button = name => page.locator('.box').getByRole('button', { name });
         for (const name of ['Whistle', /^(Start|Stop)$/]) assert.ok(await button(name).isVisible(), `${name} is always there`);
         await button('All controls').click();
-        for (const name of ['Signal', 'Sound', 'Lamps', 'points', 'Whistle', 'Fewer']) {
+        for (const name of ['Signal', 'Sound', 'Lamps', 'Movement', 'People', 'Magnet track', 'Day cycle', 'points', 'Whistle', 'Fewer']) {
           // Points are named after the place they are at.
           const one = name === 'points' ? page.locator('.box .points').first() : button(name);
           await one.scrollIntoViewIfNeeded();
