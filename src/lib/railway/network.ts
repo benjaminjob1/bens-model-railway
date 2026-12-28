@@ -28,6 +28,8 @@ export interface Plan {
   sidings: Pt[][];
   /** Facing 1 is for trains running from the start of the section to its end. */
   signals: { section: string; at: number; facing: 1 | -1 }[];
+  /** Where a road crosses with working gates. */
+  crossing?: { section: string; at: number };
   /** Where each train's tail stands to begin with. */
   berths: { section: string; tail: number }[];
 }
@@ -85,6 +87,8 @@ const ACCELERATION = 9;
 const BRAKING = 16;
 /** How hard a train brakes for something ahead: gently enough to always manage it. */
 const PLANNED = BRAKING * 0.6;
+/** Trains stop this far from the middle of a crossing whose gates are open to the road. */
+const GATE_STOP = 10;
 export const scaleMph = (cmPerSecond: number) => (Math.abs(cmPerSecond) * 76.2) / 44.704;
 
 /** Next speed after dt seconds. Something to stop for ahead caps the speed so the train stops short of it. */
@@ -98,7 +102,7 @@ export function nextSpeed(speed: number, throttle: number, dt: number, distanceT
 }
 
 interface Step { id: string; dir: 1 | -1 }
-export type Waiting = "signal" | "train" | "end" | null;
+export type Waiting = "signal" | "gates" | "train" | "end" | null;
 
 /** One train on the network. Its path is the sections under it, from tail to front. */
 export class Run {
@@ -122,6 +126,8 @@ export class Run {
 export class Network {
   readonly runs: Run[] = [];
   signalClear = true;
+  /** Whether the crossing gates are shut across the road. Until they are, trains stop short of them. */
+  gatesShut = true;
   /** Where the points lie now, and where the levers ask for them to be. */
   readonly points: Record<string, Option> = {};
   readonly wanted: Record<string, Option> = {};
@@ -183,6 +189,38 @@ export class Network {
     }
   }
 
+  /** Whether a train is close enough to the crossing for its gates to be shut. */
+  get nearCrossing() {
+    if (!this.plan.crossing) return false;
+    return this.runs.some((run) => {
+      const way = Math.sign(run.speed) || Math.sign(run.throttle);
+      if (Math.min(this.toCrossing(run, 1), this.toCrossing(run, -1)) < GATE_STOP + 0.6) return true;
+      // Far enough away to shut them before the train would have to slow down.
+      return way !== 0 && run.waiting !== "signal" && this.toCrossing(run, way as 1 | -1) < run.speed ** 2 / (2 * PLANNED) + Math.abs(run.speed) * 4 + 32;
+    });
+  }
+
+  /** How far a train has to go this way to reach the crossing: nothing if it is on it, and endless if it is not on the way. */
+  private toCrossing(run: Run, way: 1 | -1) {
+    const { section, at } = this.plan.crossing!, inside = (s: Step) => (s.dir > 0 ? at : this.roads[section].length - at);
+    let offset = 0;
+    for (const s of run.path) {
+      if (s.id === section) {
+        const d = offset + inside(s), away = way > 0 ? d - run.front : run.tail - d;
+        if (d >= run.tail && d <= run.front) return 0;
+        if (away > 0) return away;
+      }
+      offset += this.roads[s.id].length;
+    }
+    const end = way > 0 ? run.path[run.path.length - 1] : run.path[0], none = new Set<string>();
+    let step: Step | null = { id: end.id, dir: (end.dir * way) as 1 | -1 }, left = way > 0 ? offset - run.front : run.tail;
+    while (left < 320 && (step = this.next(step, none))) {
+      if (step.id === section) return left + inside(step);
+      left += this.roads[step.id].length;
+    }
+    return Infinity;
+  }
+
   locked(lever: string) {
     return this.runs.some((run) => run.path.some((step, i) => {
       const after = run.path[i + 1];
@@ -223,6 +261,11 @@ export class Network {
     const reach = run.speed ** 2 / (2 * PLANNED) + 12;
     let best = Infinity, reason: Waiting = null;
     const signals = () => {
+      const { crossing } = this.plan;
+      if (crossing && !this.gatesShut && crossing.section === step.id) {
+        const d = left - (step.dir > 0 ? this.roads[step.id].length - crossing.at : crossing.at) - GATE_STOP;
+        if (d > -0.5 && d < best) { best = d; reason = "gates"; }
+      }
       if (this.signalClear) return;
       const { length } = this.roads[step.id];
       for (const s of this.plan.signals) {

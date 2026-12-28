@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { Nursery, house, person, platform, track, type House, type Plant } from "./fine-scenery";
 import { coachInside, type CoachInside } from "./fine-coach";
-import { boat, car, lineside, type CarKind, type Lineside } from "./fine-lineside";
+import { boat, car, lineside, wheel, type CarKind, type Lineside } from "./fine-lineside";
 import { buildFine } from "./fine-trains";
 import type { Kit } from "./kit";
 import type { Item } from "./loft-trains";
@@ -21,7 +21,9 @@ export interface Fine {
   house(kit: Kit, glass: Kit, house: House): void;
   platform(kit: Kit, box: readonly [number, number, number, number]): void;
   person(kit: Kit, x: number, y: number, z: number, coat: number, rand: () => number): void;
+  /** A car without its wheels, and one wheel. */
   car(kit: Kit, glass: Kit, colour: number, kind: CarKind): void;
+  wheel(kit: Kit): void;
   /** The inside of a coach, round eyes at the origin. */
   coach(material: THREE.Material, colour: number): CoachInside;
   boat(kit: Kit, colour: number, mast: boolean): void;
@@ -49,7 +51,7 @@ export function createFine(): { materials: Materials; dispose(): void } {
         o.material = paint;
       });
     },
-    house, platform, person, car, boat, lineside, coach: coachInside,
+    house, platform, person, car, wheel, boat, lineside, coach: coachInside,
     track: (lines, railY, group) => track(lines, railY, group, paint),
     plant: (kind, places, tints) => nursery.plant(kind, places, tints),
     train: buildFine,

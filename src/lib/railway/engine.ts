@@ -4,7 +4,8 @@ import { Network, scaleMph, type Option, type Pt, type Run, type Waiting } from 
 import type { Materials, Vehicle } from "./trains";
 import { CabInterior, SECOND_SEAT, cabKey, type CabStyle } from "./cab";
 import type { Realism } from "./realism";
-import { createWorld, type World } from "./worlds";
+import { Traffic, type Movement } from "./traffic";
+import { createWorld, streetsOf, type World } from "./worlds";
 
 export interface Frame {
   trains: { mph: number; waiting: Waiting; vehicles: Pt[]; /** Whether anyone can ride in it. */ coaches: boolean }[];
@@ -41,6 +42,9 @@ export class Railway {
   private world: World;
   private readonly puffs: { sprite: THREE.Sprite; age: number }[] = [];
   private readonly network: Network;
+  private readonly traffic: Traffic;
+  /** What else to show: people, and the magnets under the road. */
+  readonly shown = { people: false, magnets: false };
   private readonly observer: ResizeObserver;
   private readonly watcher: IntersectionObserver;
   private trains: Train[] = [];
@@ -105,6 +109,7 @@ export class Railway {
     };
     const world = this.world = createWorld(layout, this.materials);
     this.network = new Network(LAYOUTS[layout].plan);
+    this.traffic = new Traffic(streetsOf(layout));
     this.centre.set(...world.board.look);
     this.azimuth = world.board.turn;
     this.tilt = world.board.tilt;
@@ -151,6 +156,8 @@ export class Railway {
 
   setLever(id: string, option: Option) { this.network.wanted[id] = option; }
   setSignal(clear: boolean) { this.network.signalClear = clear; }
+  /** How fast cars and people go, from 0 to 1, and whether magnets pull them or they look after themselves. */
+  setTraffic(throttle: number, movement: Movement) { this.traffic.throttle = throttle; this.traffic.movement = movement; }
   setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
   setSeat(seat: Seat) { if (seat !== this.seat) { this.seat = seat; this.glance = 0; this.inward = 0; this.resetZoom(); } }
   setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; this.glance = 0; } }
@@ -376,7 +383,11 @@ export class Railway {
   /** Move everything on by dt seconds. Public so a test can step the scene without waiting for frames. */
   advance(dt: number) {
     const { network, world } = this, { railY } = world, { plan } = LAYOUTS[this.layout];
+    // The gates and the trains wait for each other, as on a real line.
+    network.gatesShut = !plan.crossing || this.traffic.shut;
     network.advance(dt);
+    this.traffic.tick(dt, network.nearCrossing);
+    world.moving.pose(this.traffic, this.shown);
     this.trains.forEach((t) => { t.gone += t.run.speed * dt; });
     const spots = this.trains.map((t) => {
       const placed: Pt[] = [];

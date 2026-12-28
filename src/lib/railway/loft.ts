@@ -3,10 +3,12 @@ import type { Fine } from "./fine";
 import { Kit, type Place } from "./kit";
 import { groundColour, noise, random } from "./landscape";
 import { LOFT, LOFT_PLANS, toScene, type LoftPlan, type LoftPlanId } from "./loft-plan";
-import { SETTINGS, type Box, type Setting } from "./loft-sets";
+import { SETTINGS, walksOf, type Box, type Setting } from "./loft-sets";
 import { buildWagon, wagonsIn, type WagonName } from "./loft-trains";
 import { buildSignal, layTrack, treeModel } from "./scenery";
 import { Road, type Pt } from "./network";
+import { buildMoving, layRoads } from "./streets";
+import { rounded, type Streets } from "./traffic";
 import type { Materials } from "./trains";
 
 // The board surface is y = 0. Everything in white card is a platform or building that is still to come.
@@ -130,7 +132,6 @@ const FINISHES = [
 
 function buildings(k: Kit, glass: Kit, set: Setting, fine?: Fine) {
   for (const p of set.platforms) if (fine) fine.platform(k, p); else slab(k, p, 0, 17, CARD);
-  for (const p of set.roads) slab(k, p, -1, 2, 0x77756f);
   set.buildings.forEach(({ x, y, length: l, depth: d, height: h, turned }, i) => {
     const place = at(x, y, turned ? QUARTER : 0);
     if (fine) {
@@ -156,18 +157,14 @@ function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan, fine?: Fine)
     set.gauges.forEach(([x, y, turn], i) => put("gauge", x, y, turn, [0x6b4a33, 0xeee9dc][i]));
     for (const [x, y, turn, colour] of set.huts) put("hut", x, y, turn, colour);
     set.poles.forEach(([x, y], i) => put("pole", x, y, x > 1800 || x < 420 ? 0 : QUARTER, i === 5 ? 4 : 2));
-    set.cars.forEach(([x, y, turn, colour], i) => { k.at(PLAN, at(x, y, turn, 1)); glass.at(PLAN, at(x, y, turn, 1)); fine.car(k, glass, colour, (["saloon", "estate", "saloon", "van"] as const)[i % 4]); });
     for (const [[x, z], [px, pz]] of deadEnds(plan)) { k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }); fine.lineside(k, glass, "buffers"); }
     return;
   }
   const put = ([x, y, turn = 0]: readonly [number, number, number?]) => k.at(PLAN, at(x, y, turn));
   const white = 0xf4f4f0;
   if (set.crossing) {
-    put(set.crossing).box(70, 5, 92, 0x6d6a66).box(58, 9, 13, 0x54514d);
-    for (const z of [-44, 44]) {
-      k.box(74, 2.5, 2.5, white, { y: 24, z }).box(74, 2.5, 2.5, white, { y: 13, z });
-      for (const x of [-37, 0, 37]) k.box(2.5, 26, 2.5, white, { x, z });
-    }
+    put(set.crossing).box(68, 9.2, 30, 0x6d6a66, { z: -26 }).box(68, 9.2, 30, 0x6d6a66, { z: 26 }).box(68, 9.2, 13, 0x54514d);
+    for (const z of [-44, 44]) for (const x of [-38, 38]) k.box(3.4, 35, 3.4, white, { x, z });
   }
   if (set.mail) put(set.mail).box(245, 5, 55, 0x4a2f22).box(60, 34, 38, 0xe8b41c, { x: -70, y: 5, z: 2 }).box(66, 3, 44, 0x4a2f22, { x: -70, y: 39, z: 2 }).box(4, 44, 4, DARK, { x: 40, y: 5, z: -14 });
   put(set.tower);
@@ -186,7 +183,6 @@ function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan, fine?: Fine)
     put([x, y, x > 1800 || x < 420 ? 0 : QUARTER]).tube(1.1, 1.5, 105, 0x4a3a2c, {}, 8);
     for (let n = 0; n < (i === 5 ? 4 : 2); n++) k.box(2, 2, 26, 0x4a3a2c, { y: 98 - n * 7 });
   });
-  for (const [x, y, turn, c] of set.cars) put([x, y, turn]).box(53, 8, 21, c, { y: 4 }).box(28, 8, 18, 0x28333a, { x: -2, y: 12 }).box(25, 1.5, 17, c, { x: -2, y: 20 });
   for (const end of deadEnds(plan)) {
     const [[x, z], [px, pz]] = end;
     k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }).box(5, 8, 30, 0xb3261e, { y: 14 }).box(4, 16, 4, DARK, { z: -9 }).box(4, 16, 4, DARK, { z: 9 }).box(16, 3, 22, DARK, { x: 5, y: 2 });
@@ -212,7 +208,7 @@ const LEAVES = [0x4d7034, 0x5f8540, 0x7c913f, 0x3b6a42, 0x94874a], FIRS = [0x2f5
 /** Areas where nothing should grow. */
 function occupied(set: Setting): Box[] {
   const [a, b, c, d] = LOFT.gap, around = (r: number) => ([x, y]: readonly [number, number, ...unknown[]]): Box => [x - r, y - r, x + r, y + r];
-  return [...set.platforms, ...set.roads, [a, b, c, d],
+  return [...set.platforms, ...set.roads, ...[set.loop, ...set.walks.map((w) => w.corners)].flatMap((corners, i) => rounded(corners, (x, y) => [x, y]).filter((_, n) => n % 5 === 0).map(([x, y]): Box => { const r = i ? 10 : 21; return [x - r, y - r, x + r, y + r]; })), [a, b, c, d],
     ...set.buildings.map(({ x, y, length, depth, turned }): Box => { const w = (turned ? depth : length) / 2, h = (turned ? length : depth) / 2; return [x - w, y - h, x + w, y + h]; }),
     ...(set.mail ? [set.mail].map(([x, y]): Box => [x - 130, y - 40, x + 130, y + 40]) : []), ...(set.crossing ? [set.crossing].map(around(90)) : []),
     ...[set.tower, set.crane, ...set.gauges, ...set.huts].map(around(32))];
@@ -294,6 +290,15 @@ function yard(m: Materials, set: Setting, plan: LoftPlan) {
   } };
 }
 
+/** The way round for cars and people. */
+export function loftStreets(id: LoftPlanId): Streets {
+  const set = SETTINGS[id], plan = LOFT_PLANS[id];
+  return {
+    road: rounded(set.loop, toScene), cars: set.cars, walks: walksOf(set).map(({ corners, people, platform }) => ({ path: rounded(corners, toScene), people, y: platform ? 1.7 : 0.25 })),
+    crossing: plan.crossing && set.crossing && { at: toScene(set.crossing[0], set.crossing[1]), along: [0, 1] },
+  };
+}
+
 export function buildLoft(id: LoftPlanId, m: Materials) {
   const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), { fine } = m, paint = (fine?.kit() ?? new Kit()).at(PLAN), glass = (fine?.kit() ?? new Kit()).at(PLAN);
   boards(paint);
@@ -301,12 +306,17 @@ export function buildLoft(id: LoftPlanId, m: Materials) {
   lineside(paint, glass, set, plan, fine);
   const globes = new Kit().at(PLAN);
   lamps(paint, globes, set, fine);
+  const streets = loftStreets(id), gates = set.crossing && { at: toScene(set.crossing[0], set.crossing[1]), along: (set.crossing[2] ? [0, 1] : [1, 0]) as Pt };
+  // A lane that only leads to the crossing.
+  layRoads(paint, m, { ...streets, crossing: gates }, set.roads.map(([x0, y0, x1, y1]) => Array.from({ length: 30 }, (_, i) => toScene((x0 + x1) / 2, y0 + ((y1 - y0) * i) / 29))));
+  const moving = buildMoving(m, streets, gates);
   paint.at();
   layTrack(plan.track, RAIL_Y, group, fine);
   const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }, fine); });
   const shell = roof(fine), wagons = yard(m, set, plan);
   group.add(grass(fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), fine), shell.group, ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false), globes.mesh(m.globe, false));
+  group.add(moving.group);
   trees(group, set, plan, fine);
   if (fine) group.add(tufts(set, plan));
-  return { group, signals, arrange: wagons.arrange, inside: shell.inside };
+  return { group, signals, moving, arrange: wagons.arrange, inside: shell.inside };
 }

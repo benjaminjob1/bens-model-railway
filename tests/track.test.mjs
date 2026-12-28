@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { Network, Road, nextSpeed, scaleMph } from "../src/lib/railway/network.ts";
 import { HARBOUR } from "../src/lib/railway/track.ts";
 import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
+import { SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
+import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
@@ -141,4 +143,64 @@ test("braking and scale speed", () => {
   assert.ok(left > -0.05 && left < 2, `stopped with ${left} cm left`);
   assert.ok(nextSpeed(0, 1, 0.1) > 0);
   assert.ok(Math.abs(scaleMph(35.2) - 60) < 0.1);
+});
+
+const STREETS = Object.fromEntries(Object.entries(SETTINGS).map(([id, set]) => [id, {
+  road: rounded(set.loop, toScene), cars: set.cars, walks: walksOf(set).map(({ corners, people, platform }) => ({ path: rounded(corners, toScene), people, y: platform ? 1.7 : 0.25 })),
+  crossing: id === "c" ? { at: toScene(set.crossing[0], set.crossing[1]), along: [0, 1] } : undefined,
+}]));
+
+test("The crossing on the plan is where the road goes over the track", () => {
+  const { section, at } = LOFT_PLANS.c.crossing;
+  assert.ok(gap(new Road(LOFT_PLANS.c.sections[section].points).locate(at), STREETS.c.crossing.at) < 0.1);
+});
+
+for (const [id, streets] of Object.entries(STREETS)) for (const movement of ["magnet", "life"]) {
+  test(`${id}: on the ${movement} system cars keep apart, clear of the trains and off the crossing when one comes, for ten minutes`, () => {
+    const t = new Traffic(streets), n = new Network(LOFT_PLANS[id]), track = LOFT_PLANS[id].track.flat(), far = t.cars.map(() => 0);
+    let crossed = 0, held = 0, stopped = 0;
+    n.place([SHORT[id], SHORT[id]]);
+    t.movement = movement;
+    for (let i = 0; i < 18000; i++) {
+      const phase = Math.floor(i / 1500);
+      n.runs.forEach((r, k) => { r.throttle = [0.45, 0.9, -0.5, 0.2, 0, 1][(phase + k) % 6]; });
+      n.signalClear = phase % 5 !== 3;
+      t.throttle = [0.4, 1, 0.15, 0.7, 0][phase % 5];
+      const before = t.cars.map((c) => c.s);
+      n.gatesShut = t.shut;
+      n.advance(1 / 30);
+      t.tick(1 / 30, n.nearCrossing);
+      const front = t.cars.map((c) => t.road.locate(c.s)), trains = n.runs.flatMap((r) => Array.from({ length: Math.ceil(r.length / 2) + 1 }, (_, k) => n.locate(r, Math.min(r.length, k * 2))));
+      t.cars.forEach((c, k) => {
+        const moved = t.road.wrap(c.s - before[k]);
+        assert.ok(moved < 1.2, `car ${k} jumped ${moved} at ${i}`);
+        far[k] += moved;
+        for (let j = 0; j < k; j++) assert.ok(gap(front[k], front[j]) > 2.5, `cars ${j} and ${k} touch at ${i}`);
+        for (const p of trains) if (Math.abs(p[0] - front[k][0]) < 6 && Math.abs(p[1] - front[k][1]) < 6) assert.ok(gap(p, front[k]) > 4.4, `a train is ${gap(p, front[k])} from car ${k} at ${i}`);
+        if (id !== "c") for (const p of track) if (Math.abs(p[0] - front[k][0]) < 5) assert.ok(gap(p, front[k]) > 5);
+      });
+      if (id === "c") { crossed += n.runs.some((r) => r.waiting === "gates"); held += t.shut; stopped += t.cars.some((c) => c.speed < 0.1); }
+    }
+    assert.ok(far.every((d) => d > 600), `cars went ${far}`);
+    if (id === "c") { assert.ok(held > 500 && held < 16000 && stopped > 100, `gates shut for ${held}`); assert.ok(crossed < 900, `trains waited ${crossed} frames for the gates`); }
+  });
+}
+
+test("People walk apart, or glide evenly spaced on the magnets, and everything stops at no speed", () => {
+  for (const movement of ["life", "magnet"]) {
+    const t = new Traffic(STREETS.c);
+    t.movement = movement; t.throttle = 0.4;
+    for (let i = 0; i < 6000; i++) {
+      t.tick(1 / 30, false);
+      if (i % 10 === 0) t.walkers.forEach((a, k) => t.walkers.slice(0, k).forEach((b) => {
+        if (a.walk === b.walk && (movement === "magnet" || a.way === b.way)) assert.ok(gap(t.walks[a.walk].loop.locate(a.s), t.walks[a.walk].loop.locate(b.s)) > 0.7, `${movement} at ${i}`);
+      }));
+    }
+    assert.equal(t.walkers.some((w) => w.stride > 0.1), movement === "life", "only walkers move their legs");
+    t.throttle = 0;
+    for (let i = 0; i < 300; i++) t.tick(1 / 30, false);
+    const at = JSON.stringify([t.cars.map((c) => c.s), t.walkers.map((w) => Math.round(w.s * 100))]);
+    t.tick(1 / 30, false);
+    assert.equal(JSON.stringify([t.cars.map((c) => c.s), t.walkers.map((w) => Math.round(w.s * 100))]), at);
+  }
 });

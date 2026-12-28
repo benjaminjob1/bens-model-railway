@@ -4,6 +4,8 @@ import { Kit, graniteTexture, sweep, type Place } from "./kit";
 import { WATER_Y, creek, field, ground, groundColour, noise, onBoard, random, tunnelHill } from "./landscape";
 import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine } from "./track";
 import type { Pt } from "./network";
+import { buildMoving, type Moving } from "./streets";
+import { rounded, type Streets } from "./traffic";
 import { wagon, type Materials } from "./trains";
 
 const BASE_Y = -6;
@@ -151,7 +153,7 @@ function cottage(k: Kit, glass: Kit, x: number, z: number, turn: number, wall: n
   k.at(); glass.at();
 }
 
-function station(k: Kit, glass: Kit, globes: Kit, fine?: Fine) {
+function station(k: Kit, glass: Kit, globes: Kit, still: Kit, fine?: Fine) {
   const y = TRACK_Y - 0.6, deck = 1.5;
   k.box(92, deck, 7, STONE, { y, z: -56.8 }).box(92, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -53.7 });
   k.box(74, deck, 8, STONE, { y, z: -42 }).box(74, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -45.6 }).box(74, 0.1, 0.5, 0xf3efe2, { y: y + deck, z: -38.4 });
@@ -195,8 +197,8 @@ function station(k: Kit, glass: Kit, globes: Kit, fine?: Fine) {
   }
   for (let i = 0; i < 26; i++) {
     const x = -42 + rand() * 80, z = i % 2 ? -55.2 : -40.2, c = coats[Math.floor(rand() * coats.length)];
-    if (fine) { fine.person(k, x, top, z, c, rand); continue; }
-    k.tube(0.26, 0.4, 1.7, c, { x, y: top, z }, 8).add(new THREE.SphereGeometry(0.26, 8, 6), 0xd9a989, { x, y: top + 1.95, z });
+    if (fine) { fine.person(still, x, top, z, c, rand); continue; }
+    still.tube(0.26, 0.4, 1.7, c, { x, y: top, z }, 8).add(new THREE.SphereGeometry(0.26, 8, 6), 0xd9a989, { x, y: top + 1.95, z });
   }
   // Goods yard inside the loop.
   if (fine) {
@@ -313,6 +315,10 @@ export function treeModel() {
     .add(new THREE.IcosahedronGeometry(1.8, 1), 0xf0f0f0, { x: -1.5, y: 4.7, z: -0.8 });
 }
 
+const flat = (x0: number, z0: number, x1: number, z1: number, r: number): Pt[] => rounded([[x0, z0, r], [x0, z1, r], [x1, z1, r], [x1, z0, r]], (x, z) => [x, z]).filter((_, i, all) => i % 3 === 0 || i === all.length - 1);
+/** Only the platforms have room for people to go round. There are no roads. */
+export const HARBOUR_STREETS: Streets = { cars: 0, walks: [{ path: flat(-42, -56.1, 42, -54.7, 0.7), y: TRACK_Y + 0.9, people: 9 }, { path: flat(-34, -45, 28, -39.2, 2.4), y: TRACK_Y + 0.9, people: 9 }] };
+
 export function buildScenery(m: Materials) {
   const { fine } = m, group = new THREE.Group(), paint = fine?.kit() ?? new Kit(), glass = fine?.kit() ?? new Kit();
   const land = fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
@@ -331,7 +337,8 @@ export function buildScenery(m: Materials) {
 
   layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, group, fine);
   const globes = new Kit();
-  station(paint, glass, globes, fine);
+  const still = fine?.kit() ?? new Kit();
+  station(paint, glass, globes, still, fine);
   engineHouse(paint, glass, fine);
   harbour(paint, fine);
 
@@ -354,5 +361,9 @@ export function buildScenery(m: Materials) {
   group.add(signal.group, paint.mesh(m.paint), glass.mesh(m.glass, false), globes.mesh(m.globe, false));
 
   plants(group, taken, fine);
-  return { group, signals: [signal] };
+  // People stand about on the platforms until they are asked to move.
+  const standing = still.mesh(m.paint), streets = buildMoving(m, HARBOUR_STREETS);
+  group.add(standing, streets.group);
+  const moving: Moving = { group: streets.group, pose(t, show) { standing.visible = !show.people; streets.pose(t, show); } };
+  return { group, signals: [signal], moving };
 }

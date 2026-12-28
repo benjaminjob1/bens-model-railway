@@ -56,6 +56,7 @@ function planC(): LoftPlan {
     ...circuitWithLoop(shared, roads), track: [shared, ...roads, ...sidings], sidings,
     // Just before the level crossing.
     signals: [{ section: "shared", at: (505 * Math.PI + 838 + (loop[1] - signal)) / 10, facing: 1 }], posts: [{ x: 1990, y: signal, heading: -90 }],
+    crossing: { section: "shared", at: (505 * Math.PI + 838 + (loop[1] - 719)) / 10 },
     berths: [{ section: "road0", tail: 6 }, { section: "road1", tail: 6 }],
   };
 }

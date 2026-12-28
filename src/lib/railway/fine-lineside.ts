@@ -6,7 +6,7 @@ import type { FineKit } from "./skins";
 
 type P3 = [number, number, number];
 export type CarKind = "saloon" | "estate" | "van";
-export type Lineside = "crossing" | "mail" | "tower" | "crane" | "gauge" | "hut" | "pole" | "buffers" | "lamp" | "ladder";
+export type Lineside = "crossing" | "gate" | "mail" | "tower" | "crane" | "gauge" | "hut" | "pole" | "buffers" | "lamp" | "ladder";
 
 const SIDES = [-1, 1], CHROME = 0xd3d6d6, BLACK = 0x17191a, WHITE = 0xeeebe0, RED = 0xb3261e, IRON = 0x33383a, TIMBER = 0x5a4634;
 
@@ -43,7 +43,16 @@ const ladder = (k: FineKit, x: number, z: number, from: number, to: number, colo
   for (let y = from + 2; y < to; y += 3.6) k.box(0.5, 0.5, 4.4, colour, { x, y, z });
 };
 
-/** A car of the 1960s, about 53 mm long, facing +x. */
+/** A wheel on its own, turning about z, with its bright side towards +z. */
+export function wheel(kit: Kit) {
+  const k = kit as FineKit, at = { tilt: Math.PI / 2 };
+  k.as("cloth").turned([[0, -1.6], [3.7, -1.6], [4, -1.1], [4, 0.6], [3.7, 1.1], [2.7, 1.1], [2.6, 0.7]], 0x1d1e1f, at, 30).as("paint").turned([[2.65, 0.6], [1.6, 0.9], [1.5, 0.6]], WHITE, at, 30).as("metal").turned([[1.6, 0.7], [1.2, 1.25], [0, 1.45]], CHROME, at, 24);
+  // Studs show that it turns.
+  for (let i = 0; i < 5; i++) k.add(new THREE.SphereGeometry(0.28, 8, 6), IRON, { x: Math.cos(i * 1.257) * 2.05, y: Math.sin(i * 1.257) * 2.05, z: 0.85 });
+  k.as();
+}
+
+/** A car of the 1960s without its wheels, about 53 mm long, facing +x. */
 export function car(kit: Kit, windows: Kit, colour: number, kind: CarKind) {
   const k = kit as FineKit, glass = windows as FineKit, half = 26.5, axles = [-15.5, 16.5], long = kind !== "saloon";
   const top = (x: number) => (x > 8 ? 12.4 - ((x - 8) / 18) ** 2 * 2.4 : x < -14 ? 12.4 - ((-14 - x) / 12) ** 2 * (long ? 0.4 : 1.6) : 12.4);
@@ -75,10 +84,6 @@ export function car(kit: Kit, windows: Kit, colour: number, kind: CarKind) {
   if (kind === "saloon") k.box(1.8, 5.5, 15, 0x5b2f26, { x: -11, y: 10.4 });
   k.as("paint").add(new THREE.TorusGeometry(1.8, 0.22, 6, 18), BLACK, { x: 6.2, y: 13.2, z: 4, turn: Math.PI / 2, tilt: 0.4 });
   for (const s of SIDES) {
-    for (const x of axles) {
-      const at = { x, y: 4, z: s * 9, tilt: (s * Math.PI) / 2 };
-      k.as("cloth").turned([[0, -1.6], [3.7, -1.6], [4, -1.1], [4, 0.6], [3.7, 1.1], [2.7, 1.1], [2.6, 0.7]], 0x1d1e1f, at, 30).as("paint").turned([[2.65, 0.6], [1.6, 0.9], [1.5, 0.6]], WHITE, at, 30).as("metal").turned([[1.6, 0.7], [1.2, 1.25], [0, 1.45]], CHROME, at, 24);
-    }
     // Doors, handles, a bright strip and a mirror.
     const side = s * 10.42;
     k.as("paint");
@@ -130,18 +135,21 @@ export function boat(kit: Kit, colour: number, mast: boolean) {
 export function lineside(kit: Kit, windows: Kit, what: Lineside, colour = 0) {
   const k = kit as FineKit, glass = windows as FineKit;
   if (what === "crossing") {
-    // Boards between and beside the rails, then a braced gate each side with its red target.
-    k.as("planks").box(68, 5, 16, 0x5d5850, { z: -22 }).box(68, 5, 16, 0x5d5850, { z: 22 }).box(68, 5.6, 13, 0x5d5850);
+    // Boards between and beside the rails, level with them, and the gate posts.
+    k.as("planks").box(68, 9.2, 30, 0x5d5850, { z: -26 }).box(68, 9.2, 30, 0x5d5850, { z: 26 }).box(68, 9.2, 13, 0x5d5850);
     for (const z of [-44, 44]) {
       k.as("wood");
-      for (const x of [-38, 38]) k.box(4, 30, 4, WHITE, { x, z }).as("paint").turned([[2.6, 0], [2.6, 0.8], [0, 2.6]], WHITE, { x, y: 30, z }, 4).as("wood");
-      for (const s of SIDES) {
-        for (const y of [6, 11, 16, 21, 26]) k.box(34, 1.4, 1.1, WHITE, { x: s * 18, y, z });
-        for (const x of [2, 13, 24, 34.4]) k.box(1.6, 21.6, 1.4, WHITE, { x: s * x, y: 6, z });
-        bar(k, [s * 34, 7, z], [s * 2.5, 26, z], 0.6, WHITE, 6);
-        k.as("paint").turned([[0, 0], [5, 0], [5, 0.6], [0, 0.6]], RED, { x: s * 18, y: 18, z: z + 0.8, tilt: Math.PI / 2 }, 28).box(3, 4, 3, BLACK, { x: s * 18, y: 27.4, z }).add(new THREE.SphereGeometry(1.1, 12, 8), 0xe2402c, { x: s * 18, y: 29.4, z: z + 1.5 }).as("wood");
-      }
+      for (const x of [-38, 38]) k.box(4, 35, 4, WHITE, { x, z }).as("paint").turned([[2.6, 0], [2.6, 0.8], [0, 2.6]], WHITE, { x, y: 35, z }, 4).as("wood");
     }
+  } else if (what === "gate") {
+    // One braced leaf with its red target and lamp, hinged at the origin.
+    k.as("wood");
+    for (const y of [6, 11, 16, 21, 26]) k.box(34, 1.4, 1.1, WHITE, { x: 20, y });
+    for (const x of [3.6, 14, 25, 36]) k.box(1.6, 21.6, 1.4, WHITE, { x, y: 6 });
+    bar(k, [4, 7, 0], [35.5, 26, 0], 0.6, WHITE, 6);
+    k.as("paint");
+    for (const s of SIDES) k.turned([[0, 0], [5, 0], [5, 0.6], [0, 0.6]], RED, { x: 20, y: 18, z: s * 0.8, tilt: (s * Math.PI) / 2 }, 28).add(new THREE.SphereGeometry(1.1, 12, 8), 0xe2402c, { x: 20, y: 29.4, z: s * 1.5 });
+    k.box(3, 4, 3, BLACK, { x: 20, y: 27.4 });
   } else if (what === "mail") {
     k.as("planks").box(245, 5, 55, 0x4a2f22).as("planks").box(60, 32, 38, 0xe0ad22, { x: -70, y: 5, z: 2 }).as("slate").roof(68, 9, 48, 0x4a2f22, { x: -70, y: 37, z: 2 }).as("paint");
     for (const x of [-86, -56]) { k.box(14, 14, 1, WHITE, { x, y: 17, z: 21.3 }).box(12, 5.5, 1, 0x1d2a30, { x, y: 18, z: 21.6 }).box(12, 5.5, 1, 0x1d2a30, { x, y: 24.3, z: 21.6 }); }

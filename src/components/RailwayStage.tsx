@@ -4,21 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import type { Frame, Railway } from "@/lib/railway/engine";
 import { LAYOUTS, canPair, type LayoutId, type Seat, type TrainChoice, type View } from "@/lib/railway/layouts";
 import type { Option, Pt, Waiting } from "@/lib/railway/network";
+import type { Movement } from "@/lib/railway/traffic";
 import { usePreference, writePreference } from "@/lib/preferences";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
 
 const SOUND_KEY = "railway-sound";
 const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
 const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === points.length - 1).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
-const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
+const WAITING = { gates: "Waiting for the crossing gates", signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
 interface Lighting { light: number; lamps: boolean }
-interface Look { realistic: boolean; interior: boolean; seat: Seat; /** Nothing over the picture but a button to bring the controls back. */ bare: boolean; /** All the controls rather than the main ones. */ more: boolean; /** Cameras, seats, zoom and the rest, over the picture. */ tools: boolean }
+interface Look { realistic: boolean; interior: boolean; seat: Seat; /** Nothing over the picture but a button to bring the controls back. */ bare: boolean; /** All the controls rather than the main ones. */ more: boolean; /** Cameras, seats, zoom and the rest, over the picture. */ tools: boolean; /** How cars and people move: by magnets under the road or by themselves. */ road: number; movement: Movement; people: boolean; magnets: boolean }
 const SEATS: [Seat, string][] = [["driver", "Driver"], ["second", "Second seat"], ["passenger", "Passenger"], ["outside", "Outside"]];
 
 export default function RailwayStage() {
   const [layout, setLayout] = useState<LayoutId>("c");
-  const [look, setLook] = useState<Look>({ realistic: false, interior: true, seat: "driver", bare: false, more: false, tools: false });
+  const [look, setLook] = useState<Look>({ realistic: false, interior: true, seat: "driver", bare: false, more: false, tools: false, road: 45, movement: "magnet", people: false, magnets: false });
   const night = useNight();
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
@@ -56,7 +57,7 @@ export default function RailwayStage() {
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools }, onLook, full, onFull, onLayout }: {
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets }, onLook, full, onFull, onLayout }: {
   layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
   full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void;
 }) {
@@ -81,6 +82,8 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
 
   // Visitors who ask for less motion get parked trains until they open the controller themselves.
   const [moved, setMoved] = useState(false);
+  const [roadMoved, setRoadMoved] = useState(false);
+  const traffic = calm && !roadMoved ? 0 : road, streets = layout !== "harbour";
   const parked = calm && !moved, power = parked ? 0 : throttles[driving];
 
   useEffect(() => {
@@ -122,6 +125,12 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     r.interior = interior;
     r.setSeat(seat);
   }, [status, running, throttles, parked, driving, clear, levers, view, calm, interior, seat]);
+  useEffect(() => {
+    const r = railway.current;
+    if (!r || status !== "ready") return;
+    r.setTraffic(traffic / 100, movement);
+    Object.assign(r.shown, { people, magnets });
+  }, [status, traffic, movement, people, magnets]);
   useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
   // Building the detailed railway takes a moment, so say so before it starts.
   const [building, setBuilding] = useState(false);
@@ -247,6 +256,10 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
           <button type="button" onClick={() => setClear(!clear)} aria-pressed={!clear}><b>{plan.signals.length > 1 ? "Signals" : "Signal"}</b><span data-tone={clear ? "clear" : "danger"}>{clear ? "Clear" : "Danger"}</span></button>
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
           <button type="button" onClick={() => onLight({ lamps: !lamps })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
+          {(streets || people) && <label className="box-light"><span>{streets ? "Road speed" : "Walking speed"}</span><input type="range" min={0} max={100} step={1} value={traffic} aria-valuetext={traffic ? `${traffic}%` : "Stopped"} onChange={(e) => { setRoadMoved(true); onLook({ road: Number(e.target.value) }); }} /></label>}
+          <button type="button" onClick={() => onLook({ movement: movement === "magnet" ? "life" : "magnet" })}><b>Movement</b><span>{movement === "magnet" ? "Magnets" : "Real life"}</span></button>
+          <button type="button" onClick={() => onLook({ people: !people })} aria-pressed={people}><b>People</b><span>{people ? "Moving" : streets ? "Off" : "Still"}</span></button>
+          <button type="button" disabled={movement !== "magnet"} onClick={() => onLook({ magnets: !magnets })} aria-pressed={magnets && movement === "magnet"}><b>Magnet track</b><span>{magnets && movement === "magnet" ? "Shown" : "Hidden"}</span></button>
           {plan.levers.map(({ id, name, options }) => <button key={id} type="button" className="points" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
           <button type="button" className="more" aria-expanded={more} onClick={() => onLook({ more: !more })}>{more ? "Fewer" : "All controls"}</button>
           <button type="button" className="whistle" onClick={blow}>Whistle</button>

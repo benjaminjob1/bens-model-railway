@@ -2,9 +2,11 @@ import * as THREE from "three";
 import type { LayoutId } from "./layouts";
 import { LOFT, type LoftPlanId } from "./loft-plan";
 import { SETTINGS } from "./loft-sets";
-import { RAIL_Y, buildLoft } from "./loft";
+import { RAIL_Y, buildLoft, loftStreets } from "./loft";
+import type { Moving } from "./streets";
+import type { Streets } from "./traffic";
 import { buildLoftTrain, locoStyle } from "./loft-trains";
-import { buildScenery, type Signal } from "./scenery";
+import { HARBOUR_STREETS, buildScenery, type Signal } from "./scenery";
 import { TRACK_Y } from "./track";
 import { buildHarbourTrain, type Materials, type Vehicle } from "./trains";
 
@@ -13,6 +15,8 @@ export interface World {
   group: THREE.Group;
   /** In the same order as the plan's signals. */
   signals: Signal[];
+  /** Cars, people and gates. */
+  moving: Moving;
   railY: number;
   lamps: [x: number, y: number, z: number, power: number][];
   /** Strength at night. The loft has walls close by for it to dazzle. */
@@ -32,9 +36,9 @@ export interface World {
 }
 
 function loft(id: LoftPlanId, m: Materials): World {
-  const { group, signals, arrange, inside } = buildLoft(id, m);
+  const { group, signals, moving, arrange, inside } = buildLoft(id, m);
   return {
-    group, signals, arrange, inside, railY: RAIL_Y,
+    group, signals, moving, arrange, inside, railY: RAIL_Y,
     lamps: SETTINGS[id].glow,
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },
@@ -53,9 +57,9 @@ function loft(id: LoftPlanId, m: Materials): World {
 }
 
 function harbour(m: Materials): World {
-  const { group, signals } = buildScenery(m);
+  const { group, signals, moving } = buildScenery(m);
   return {
-    group, signals, railY: TRACK_Y,
+    group, signals, moving, railY: TRACK_Y,
     lamps: [[-14, 23, -53, 260], [26, 23, -45, 200], [-18, 19, 15, 260], [60, 19, 16, 240]],
     headlight: 420,
     ground: { y: -9, width: 430, depth: 220 },
@@ -72,4 +76,5 @@ function harbour(m: Materials): World {
   };
 }
 
+export const streetsOf = (id: LayoutId): Streets => (id === "harbour" ? HARBOUR_STREETS : loftStreets(id));
 export const createWorld = (id: LayoutId, m: Materials): World => (id === "harbour" ? harbour(m) : loft(id, m));
