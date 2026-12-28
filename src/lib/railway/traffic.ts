@@ -66,8 +66,8 @@ const HALF_CROSSING = 5.6;
 export const TOP_SPEED = 26;
 const BRAKING = 20, PLANNED = 12, PICK_UP = 7, GAP = 1.6, GATES = 0.8, CLEARING = 14;
 
-export interface Car { s: number; speed: number; gone: number; /** Real drivers differ. */ manner: number; rest: number; until: number }
-export interface Walker { walk: number; s: number; way: 1 | -1; aside: number; speed: number; manner: number; rest: number; until: number; /** Distance walked, for the legs, and how much they are moving. */ gone: number; stride: number }
+export interface Car { s: number; speed: number; gone: number; /** Real drivers differ. */ manner: number; rest: number; until: number; /** Distance to make up, to be where someone else sharing this railway has it. */ slip: number }
+export interface Walker { walk: number; s: number; way: 1 | -1; aside: number; speed: number; manner: number; rest: number; until: number; /** Distance walked, for the legs, and how much they are moving. */ gone: number; stride: number; slip: number }
 
 const seeded = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
@@ -106,10 +106,10 @@ export class Traffic {
       }
       // Evenly spread, starting clear of the crossing.
       const between = road.length / streets.cars, first = Array.from({ length: Math.ceil(between) }, (_, i) => i).find((o) => Array.from({ length: streets.cars }, (_, i) => o + i * between).every((s) => !this.inBox(s))) ?? 0;
-      for (let i = 0; i < streets.cars; i++) this.cars.push({ s: road.wrap(first + i * between), speed: 0, gone: 0, manner: 0.84 + rand() * 0.3, rest: 0, until: 8 + rand() * 25 });
+      for (let i = 0; i < streets.cars; i++) this.cars.push({ s: road.wrap(first + i * between), speed: 0, gone: 0, manner: 0.84 + rand() * 0.3, rest: 0, until: 8 + rand() * 25, slip: 0 });
     }
     streets.walks.forEach(({ people }, walk) => {
-      for (let i = 0; i < people; i++) this.walkers.push({ walk, s: 0, way: i % 2 ? -1 : 1, aside: i % 2 ? -0.42 : 0.42, speed: 0, manner: 0.8 + rand() * 0.45, rest: 0, until: 3 + rand() * 20, gone: rand() * 2, stride: 0 });
+      for (let i = 0; i < people; i++) this.walkers.push({ walk, s: 0, way: i % 2 ? -1 : 1, aside: i % 2 ? -0.42 : 0.42, speed: 0, manner: 0.8 + rand() * 0.45, rest: 0, until: 3 + rand() * 20, gone: rand() * 2, stride: 0, slip: 0 });
     });
     this.line();
   }
@@ -144,6 +144,34 @@ export class Traffic {
     const closed = this.boxes.length > 0 && (train || this.gate > 0);
     if (this.mode === "magnet") this.pull(dt, closed); else this.drive(dt, closed);
     this.walk(dt);
+    // Anyone out of step catches up or hangs back, without ever going backwards.
+    for (const c of this.cars) if (c.slip) c.s = this.road!.wrap(c.s + makeUp(c, c.speed * dt, dt));
+    for (const w of this.walkers) if (w.slip) w.s = this.walks[w.walk].loop.wrap(w.s + w.way * makeUp(w, w.speed * dt, dt));
+  }
+
+  /** Where everyone is now, for someone else's copy of this railway. */
+  snapshot() {
+    return { gate: round(this.gate), cars: this.cars.map((c) => ({ s: round(c.s), speed: round(c.speed), rest: round(c.rest), until: round(c.until) })), walkers: this.walkers.map((w) => ({ s: round(w.s), way: w.way as number, rest: round(w.rest), until: round(w.until) })) };
+  }
+
+  /** Falls in with a snapshot this many seconds old. False if it doesn't fit this layout. */
+  restore({ gate, cars, walkers }: ReturnType<Traffic["snapshot"]>, age = 0) {
+    if (cars.length !== this.cars.length || walkers.length !== this.walkers.length) return false;
+    const off = (loop: Loop, to: number, from: number) => loop.wrap(to - from + loop.length / 2) - loop.length / 2;
+    // Gates close to theirs carry on by themselves, so that they never twitch.
+    if (this.boxes.length && Math.abs(gate - this.gate) > 0.6) this.gate = gate;
+    cars.forEach((theirs, i) => {
+      const c = this.cars[i], to = theirs.s + theirs.speed * age, slip = off(this.road!, to, c.s);
+      Object.assign(c, { speed: theirs.speed, rest: theirs.rest, until: theirs.until });
+      if (Math.abs(slip) < (theirs.speed > 1 ? 9 : 0.8)) c.slip = Math.abs(slip) < 0.1 ? 0 : slip; else { c.s = this.road!.wrap(to); c.slip = 0; }
+    });
+    if (cars.length) this.speed = cars[0].speed;
+    walkers.forEach((theirs, i) => {
+      const w = this.walkers[i], { loop } = this.walks[w.walk], slip = off(loop, theirs.s, w.s) * w.way;
+      Object.assign(w, { rest: theirs.rest, until: theirs.until });
+      if (Math.abs(slip) < 3 && theirs.way === w.way) w.slip = Math.abs(slip) < 0.1 ? 0 : slip; else { w.s = loop.wrap(theirs.s); w.slip = 0; }
+    });
+    return true;
   }
 
   /** The whole chain moves as one. It never stops with a car on the crossing. */
@@ -201,6 +229,14 @@ export class Traffic {
       w.stride += (Math.min(1, w.speed / 1.2) - w.stride) * Math.min(1, dt * 6);
     });
   }
+}
+
+const round = (v: number) => Math.round(v * 100) / 100;
+/** This moment's share of the distance to make up, on top of a step already taken. */
+function makeUp(who: { slip: number }, step: number, dt: number) {
+  const extra = Math.max(who.slip * Math.min(1, dt * 1.6), -step);
+  who.slip = Math.abs(who.slip) < 0.02 ? 0 : who.slip - extra;
+  return extra;
 }
 
 const towards = (speed: number, target: number, dt: number) => (target > speed ? Math.min(target, speed + PICK_UP * dt) : Math.max(target, speed - BRAKING * dt));
