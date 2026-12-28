@@ -5,6 +5,8 @@ import type { Materials, Vehicle } from "./trains";
 import { CabInterior, SECOND_SEAT, cabKey, type CabStyle } from "./cab";
 import type { Realism } from "./realism";
 import { Traffic, type Movement } from "./traffic";
+import { Projection } from "./projection";
+import type { Projecting } from "./projector-plan";
 import { createWorld, streetsOf, type World } from "./worlds";
 
 export interface Frame {
@@ -43,6 +45,7 @@ export class Railway {
   private readonly puffs: { sprite: THREE.Sprite; age: number }[] = [];
   private readonly network: Network;
   private readonly traffic: Traffic;
+  private projection: Projection | null = null;
   /** What else to show: people, and the magnets under the road. */
   readonly shown = { people: false, magnets: false };
   private readonly observer: ResizeObserver;
@@ -158,6 +161,12 @@ export class Railway {
   setSignal(clear: boolean) { this.network.signalClear = clear; }
   /** How fast cars and people go, from 0 to 1, and whether magnets pull them or they look after themselves. */
   setTraffic(throttle: number, movement: Movement) { this.traffic.throttle = throttle; this.traffic.movement = movement; }
+  /** One projector and its picture on the walls. There is no loft round the harbour to put it in. */
+  setProjector(projecting: Projecting) {
+    if (this.layout === "harbour" || (!projecting.on && !this.projection)) return;
+    if (!this.projection) this.scene.add((this.projection = new Projection()).group);
+    this.projection.set(projecting);
+  }
   setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
   setSeat(seat: Seat) { if (seat !== this.seat) { this.seat = seat; this.glance = 0; this.inward = 0; this.resetZoom(); } }
   setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; this.glance = 0; } }
@@ -277,6 +286,7 @@ export class Railway {
     this.canvas.removeEventListener("touchstart", this.onTouch);
     this.canvas.removeEventListener("touchmove", this.onTouch);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.projection?.dispose();
     this.realism?.dispose();
     this.cab?.dispose();
     this.renderer.dispose();
@@ -417,6 +427,7 @@ export class Railway {
       world.signals[i].lamp.emissive.set(network.signalClear ? 0x22e06a : 0xff2a12);
     });
 
+    this.projection?.tick(dt, this.renderer, this.calm);
     this.aim(dt);
     this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i], coaches: t.vehicles.some((v) => v.seats) })), points: network.points, zoom: this.zoomTo, above: (this.tiltTo ?? 0) > 1.45 });
   }

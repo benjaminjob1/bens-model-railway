@@ -4,7 +4,7 @@ const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
-const URL = 'http://localhost:3000';
+const URL = `http://localhost:${process.env.PORT || 3000}`;
 const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/pw-browsers/chromium'].find(p => fs.existsSync(p));
 
 (async () => {
@@ -234,6 +234,30 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(picture.height, await page.evaluate(() => innerHeight));
       await page.getByRole('button', { name: 'Show controls' }).click();
       assert.ok(!(await hidden()) && await box.isVisible());
+    }),
+    await check('The projector has one button until it is on, keeps its choices, and is not offered at the harbour', async page => {
+      await opened(page);
+      const box = page.locator('.box'), button = name => box.getByRole('button', { name }), picture = page.getByRole('combobox', { name: 'Picture' });
+      assert.equal(await button('Mapping').count() + await picture.count(), 0);
+      await button('Projector').click();
+      assert.equal(await button('Projector').getAttribute('aria-pressed'), 'true');
+      await picture.selectOption('sunset');
+      await page.getByRole('combobox', { name: 'Aimed at' }).selectOption('left');
+      await button('Mapping').click();
+      await button('Beam').click();
+      assert.match(await button('Mapping').innerText(), /Uncorrected/);
+      assert.ok(await box.getByText('best with the light turned down').isVisible());
+      await page.getByRole('slider', { name: 'Light' }).fill('10');
+      assert.equal(await box.getByText('best with the light turned down').count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.getByText('Harbour', { exact: true }).click();
+      await ready(page);
+      assert.equal(await button('Projector').count(), 0);
+      await page.getByText('Plan B', { exact: true }).click();
+      await ready(page);
+      assert.equal(await picture.inputValue(), 'sunset');
+      await button('Projector').click();
+      assert.equal(await picture.count(), 0);
     }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);
