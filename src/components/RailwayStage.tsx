@@ -23,6 +23,23 @@ export default function RailwayStage() {
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
   const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night };
+  // Fills the window by itself, because iPhones only let videos go full screen. Elsewhere the browser's own bars go too.
+  const [full, setFull] = useState(false);
+  const fill = (on: boolean) => {
+    setFull(on);
+    if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  };
+  useEffect(() => {
+    if (!full) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") fill(false); };
+    const changed = () => { if (!document.fullscreenElement) setFull(false); };
+    document.documentElement.classList.add("filled");
+    window.addEventListener("keydown", key);
+    document.addEventListener("fullscreenchange", changed);
+    return () => { document.documentElement.classList.remove("filled"); window.removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", changed); };
+  }, [full]);
+
   return (
     <>
       <div className="hero-text wrap">
@@ -33,16 +50,17 @@ export default function RailwayStage() {
         {CHOICES.map((id) => <label key={id}><input type="radio" name="layout" checked={layout === id} onChange={() => setLayout(id)} /><span>{LAYOUTS[id].name}</span></label>)}
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
-      <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })} />
+      <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })}
+        full={full} onFull={fill} onLayout={setLayout} />
     </>
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat }, onLook }: {
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat }, onLook, full, onFull, onLayout }: {
   layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
+  full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void;
 }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
-  const stage = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
   const marks = useRef<SVGGElement>(null);
@@ -57,6 +75,8 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
   const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
+  // In full screen the main controls are always there, and this opens the rest.
+  const [more, setMore] = useState(false);
   const calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
   const current = useRef(0);
@@ -140,23 +160,6 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     return () => { window.removeEventListener("pointerdown", play); a.pause(); engineSound.current = null; };
   }, [sound, status]);
 
-  // Fills the window by itself, because iPhones only let videos go full screen. Elsewhere the browser's own bars go too.
-  const [full, setFull] = useState(false);
-  const fill = (on: boolean) => {
-    setFull(on);
-    if (on) stage.current?.requestFullscreen?.().catch(() => {});
-    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  };
-  useEffect(() => {
-    if (!full) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") fill(false); };
-    const changed = () => { if (!document.fullscreenElement) setFull(false); };
-    document.documentElement.classList.add("filled");
-    window.addEventListener("keydown", key);
-    document.addEventListener("fullscreenchange", changed);
-    return () => { document.documentElement.classList.remove("filled"); window.removeEventListener("keydown", key); document.removeEventListener("fullscreenchange", changed); };
-  }, [full]);
-
   const blow = () => {
     whistle.current ??= new Audio("/sounds/whistle.mp3");
     whistle.current.volume = 0.45;
@@ -181,12 +184,12 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const sections = Object.entries(plan.sections).map(([id, { points, when }]) => ({ id, path: draw(points), set: !when || live.points[when[0]] === when[1] })).sort((a, b) => Number(a.set) - Number(b.set));
 
   return (
-    <section className="stage" aria-label="Drive the railway" ref={stage} data-full={full}>
+    <section className="stage" aria-label="Drive the railway" data-full={full}>
       <div className="stage-view">
         <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} style={{ "--dark": 1 - light / 100 } as React.CSSProperties} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
         <div className="looks">
-          <button type="button" aria-pressed={full} onClick={() => fill(!full)}>{full ? "Close" : "Full screen"}</button>
+          <button type="button" aria-pressed={full} onClick={() => onFull(!full)}>{full ? "Close" : "Full screen"}</button>
           <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>
         </div>
         <div className="zoom" role="group" aria-label="Zoom and tilt">
@@ -207,7 +210,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
         </fieldset>
       </div>
 
-      <div className="box">
+      <div className="box" data-more={more}>
         <svg className="box-diagram" viewBox={diagram.box} data-layout={layout} aria-hidden="true">
           {diagram.extra.map(([name, path]) => <path key={name} className={`d-${name}`} d={path} />)}
           <g className="d-line">
@@ -220,6 +223,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
         </svg>
 
         <div className="box-drive">
+          {full && <select className="box-layout" aria-label="Layout" value={layout} onChange={(e) => onLayout(e.target.value as LayoutId)}>{CHOICES.map((id) => <option key={id} value={id}>{LAYOUTS[id].name}</option>)}</select>}
           <fieldset className="switch count"><legend className="sr">How many trains</legend>
             {["One train", "Two trains"].map((label, i) => <label key={label}><input type="radio" name="count" checked={running.length === i + 1} onChange={() => setCount(i === 1)} /><span>{label}</span></label>)}
           </fieldset>
@@ -244,6 +248,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
           <button type="button" onClick={() => onLight({ lamps: !lamps })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
           {plan.levers.map(({ id, name, options }) => <button key={id} type="button" className="points" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
+          {full && <button type="button" className="more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer" : "All controls"}</button>}
           <button type="button" className="whistle" onClick={blow}>Whistle</button>
           <button type="button" className="stop" onClick={() => drive(power === 0 ? 45 : 0)}>{power === 0 ? "Start" : "Stop"}</button>
         </div>

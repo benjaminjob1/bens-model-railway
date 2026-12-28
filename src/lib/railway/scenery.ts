@@ -190,7 +190,7 @@ function station(k: Kit, glass: Kit, globes: Kit, fine?: Fine) {
   const rand = random(11), coats = [0xb23a2a, 0x2f5f73, 0xe0b23a, 0x4b5a3d, 0x6c4a6e, 0x30343a];
   for (let x = -40; x <= 42; x += 13.5) for (const z of [-58.6, -42]) {
     if (z === -42 && (Math.abs(x) > 34 || Math.abs(x - 2) < 12)) continue;
-    k.tube(0.12, 0.18, 4.6, 0x24483a, { x, y: top, z }, 8);
+    if (fine) { k.at({ x, y: top, z, scale: 0.1 }); fine.lineside(k, glass, "lamp", 0x24483a); k.at(); } else k.tube(0.12, 0.18, 4.6, 0x24483a, { x, y: top, z }, 8);
     globes.add(new THREE.SphereGeometry(0.42, 18, 12), 0xffffff, { x, y: top + 4.8, z });
   }
   for (let i = 0; i < 26; i++) {
@@ -199,30 +199,46 @@ function station(k: Kit, glass: Kit, globes: Kit, fine?: Fine) {
     k.tube(0.26, 0.4, 1.7, c, { x, y: top, z }, 8).add(new THREE.SphereGeometry(0.26, 8, 6), 0xd9a989, { x, y: top + 1.95, z });
   }
   // Goods yard inside the loop.
+  if (fine) {
+    const place = { x: 24, y: TRACK_Y - 0.6, z: -16, scale: 0.1 };
+    k.at(place); glass.at(place);
+    fine.house(k, glass, { length: 190, depth: 60, height: 100, wall: 0x9a8f7c, skin: "stone", paint: CHOCOLATE, seed: 6 });
+    k.at({ x: 45, y: TRACK_Y, z: -23, turn: 0, scale: 0.1 });
+    fine.lineside(k, glass, "buffers");
+    k.at(); glass.at();
+  } else {
   k.at({ x: 24, y: TRACK_Y - 0.6, z: -16 }).box(19, 6.6, 6, 0x9a8f7c).roof(20, 3.4, 7.4, SLATE, { y: 6.6 }).box(4, 4.6, 0.3, CHOCOLATE, { z: -3 }).at();
   k.box(1, 1.6, 3.2, 0xb5281c, { x: 45, y: TRACK_Y, z: -23 });
+  }
   wagon(k, 38, TRACK_Y, -23, 0, 0x7b3a2a, 0x2a2a2a);
   wagon(k, 29.6, TRACK_Y, -23, 0, 0x6d7274, 0xe9e6dc);
   wagon(k, 21.2, TRACK_Y, -23, 0, 0x7b3a2a, 0xe9e6dc);
 }
 
-function engineHouse(k: Kit, glass: Kit) {
+function engineHouse(k: Kit, glass: Kit, fine?: Fine) {
   const x = 97, z = -6, y = ground(x, z) - 1.5;
-  k.at({ x, y, z, turn: -0.5 }).box(8.5, 17, 6.6, 0x978d7c).roof(9, 3.6, 7.4, SLATE, { y: 17 });
+  if (fine) {
+    const place = { x, y, z, turn: -0.5, scale: 0.1 };
+    k.at(place); glass.at(place);
+    fine.house(k, glass, { length: 85, depth: 66, height: 206, wall: 0x978d7c, skin: "stone", paint: 0x3b3a36, seed: 8 });
+  }
+  k.at({ x, y, z, turn: -0.5 });
+  if (!fine) k.box(8.5, 17, 6.6, 0x978d7c).roof(9, 3.6, 7.4, SLATE, { y: 17 });
   k.tube(1.35, 2.1, 17, 0x978d7c, { x: -6, z: 2 }, 18).tube(1.2, 1.35, 5.5, 0x9a5a3c, { x: -6, y: 17, z: 2 }, 18);
   k.box(12, 0.9, 0.9, 0x3b3a36, { x: 6.5, y: 13, roll: -0.12 }).box(3, 3.4, 6, 0x978d7c, { x: 5.6 });
   glass.at({ x, y, z, turn: -0.5 });
-  for (const h of [3.4, 8.4, 13]) glass.box(1.6, 2.4, 0.16, 0xffffff, { y: h, z: 3.32 });
+  if (!fine) for (const h of [3.4, 8.4, 13]) glass.box(1.6, 2.4, 0.16, 0xffffff, { y: h, z: 3.32 });
   k.at(); glass.at();
 }
 
-function harbour(k: Kit) {
+function harbour(k: Kit, fine?: Fine) {
   // Slipway, quays and boats in the creek.
   k.box(26, 7.4, 7, STONE, { x: 0, y: -1.6, z: 14, turn: -0.28 }).box(6, 6.6, 20, STONE, { x: 47, y: -1.6, z: 22, turn: 0.14 });
   const boat = (x: number, z: number, turn: number, hull: number, s: number, mast: boolean) => {
     const plan = new THREE.Shape();
     plan.moveTo(-3, -1.1).quadraticCurveTo(1, -1.4, 3.6, 0).quadraticCurveTo(1, 1.4, -3, 1.1).closePath();
     k.at({ x, y: WATER_Y - 0.4, z, turn, scale: s });
+    if (fine) { fine.boat(k, hull, mast); return void k.at(); }
     k.add(new THREE.ExtrudeGeometry(plan, { depth: 1.3, bevelEnabled: false }).rotateX(-Math.PI / 2), hull);
     k.box(4, 0.12, 1.7, 0xe9e1cc, { x: -0.4, y: 1.3 });
     if (mast) k.box(1.5, 1.4, 1.3, 0xf3efe2, { x: -0.8, y: 1.3 }).tube(0.07, 0.1, 5.4, 0x7a5a3a, { x: 0.8, y: 1.3 }, 8);
@@ -276,6 +292,7 @@ export interface Signal { group: THREE.Group; arm: THREE.Object3D; lamp: THREE.M
 /** A lower-quadrant signal, for trains running towards -x before it is turned. */
 export function buildSignal(kit: Kit, paint: THREE.Material, place: Place, fine?: Fine): Signal {
   kit.at(place).box(0.42, 13.5, 0.42, 0xf3efe2).tube(0.05, 0.3, 0.9, 0xb5281c, { y: 13.5 }, 8).at();
+  if (fine) { kit.at(place, { x: -0.35, scale: 0.13 }); fine.lineside(kit, kit, "ladder"); kit.at(); }
   const group = new THREE.Group(), arm = new THREE.Group();
   arm.add((fine?.kit() ?? new Kit()).box(0.16, 1, 4, 0xc8321f, { y: -0.5, z: 2 }).box(0.18, 1, 0.5, 0xffffff, { y: -0.5, z: 3 }).mesh(paint));
   arm.position.set(0.35, 11.8, 0);
@@ -315,8 +332,8 @@ export function buildScenery(m: Materials) {
   layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, group, fine);
   const globes = new Kit();
   station(paint, glass, globes, fine);
-  engineHouse(paint, glass);
-  harbour(paint);
+  engineHouse(paint, glass, fine);
+  harbour(paint, fine);
 
   const rand = random(5), walls = [0xf4f0e4, 0xf1e3c4, 0xf4f0e4, 0xdfe7e6, 0xefd6c4, STONE_WALL];
   const homes: [number, number, number][] = [

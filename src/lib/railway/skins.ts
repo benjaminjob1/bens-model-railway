@@ -13,6 +13,7 @@ const SIZE = 512;
 const SKINS = {
   paint: [6, 0.42, 0, 0.12], metal: [5, 0.38, 0.75, 0.25], brick: [2.3, 0.9, 0, 0.9], slate: [2.8, 0.62, 0, 0.9], stone: [4.4, 0.9, 0, 0.9], render: [5, 0.92, 0, 0.6], wood: [7, 0.72, 0, 0.35],
   planks: [2.2, 0.8, 0, 0.8], grass: [5, 0.95, 0, 1.1], ballast: [4.2, 0.92, 0, 1.3], concrete: [4, 0.93, 0, 0.35], cloth: [0.5, 0.95, 0, 0.5], water: [26, 0.07, 0, 0.35], brass: [5, 0.24, 1, 0.1],
+  velvet: [0.6, 0.96, 0, 0.3], linen: [0.16, 0.95, 0, 0.35], china: [3, 0.12, 0, 0], leather: [0.9, 0.55, 0, 0.5],
 } satisfies Record<string, [number, number, number, number]>;
 export type Skin = keyof typeof SKINS;
 const NAMES = Object.keys(SKINS) as Skin[];
@@ -76,7 +77,7 @@ function stones(cells: number): Tile {
     }
     const top = step(0, 0.5, second - first), own = hash(id, 4);
     height[i] = top * (0.6 + own * 0.4) + fine[i] * 0.1;
-    tone[i] = (0.42 + top * 0.6) * (0.72 + own * 0.6) * (0.88 + fine[i] * 0.24);
+    tone[i] = (0.55 + top * 0.45) * (0.82 + own * 0.36) * (0.88 + fine[i] * 0.24);
     warm[i] = (hash(id, 9) - 0.45) * 0.28;
   }
   return { height, tone, warm };
@@ -111,7 +112,7 @@ function timber(boards: number): Tile {
   const gap = each((_x, y) => { const h = SIZE / (boards || 1), p = y % h; return boards ? step(1, 5, Math.min(p, h - p)) : 1; });
   return {
     height: each((_x, _y, i) => gap[i] * (0.8 + ring[i] * 0.06 + grain[i] * 0.14 - (pores[i] > 0.82 ? 0.08 : 0))),
-    tone: each((_x, y, i) => (0.25 + gap[i] * 0.75) * (0.76 + ring[i] * 0.14 + grain[i] * 0.3 - (pores[i] > 0.82 ? 0.08 : 0)) * (boards ? 0.88 + hash(line(y), 3) * 0.24 : 1)),
+    tone: each((_x, y, i) => (0.25 + gap[i] * 0.75) * (0.84 + ring[i] * 0.09 + grain[i] * 0.18 - (pores[i] > 0.82 ? 0.08 : 0)) * (boards ? 0.88 + hash(line(y), 3) * 0.24 : 1)),
     warm: each((_x, _y, i) => (ring[i] - 0.5) * -0.08),
   };
 }
@@ -133,6 +134,14 @@ function tile(name: Skin): Tile {
     };
   }
   if (name === "cloth") return { height: each((x, y) => 0.5 + 0.25 * Math.sin((x / SIZE) * Math.PI * 64) * Math.sin((y / SIZE) * Math.PI * 64)), tone: each((x, y) => 0.95 + 0.12 * Math.sin((x / SIZE) * Math.PI * 64) * Math.sin((y / SIZE) * Math.PI * 64)) };
+  if (name === "velvet") {
+    // Moquette: a soft pile with a small diamond pattern woven through it.
+    const pile = layered(110, 110, 81, 2), worn = layered(4, 4, 83, 3), motif = (x: number, y: number) => { const u = ((x / SIZE) * 4) % 1, v = ((y / SIZE) * 4) % 1, d = Math.abs(u - 0.5) + Math.abs(v - 0.5), e = Math.min(u, 1 - u) + Math.min(v, 1 - v); return Math.max(step(0.05, 0.03, Math.abs(d - 0.3)), step(0.11, 0.08, d), step(0.09, 0.06, e)); };
+    return { height: each((x, y, i) => pile[i] * 0.3 + motif(x, y) * 0.12), tone: each((x, y, i) => (0.8 + pile[i] * 0.2 + worn[i] * 0.14) * (1 + motif(x, y) * 0.28)), warm: each((x, y) => motif(x, y) * 0.14) };
+  }
+  if (name === "linen") { const thread = layered(60, 60, 87, 2), weave = (x: number, y: number) => Math.sin((x / SIZE) * Math.PI * 48) * Math.sin((y / SIZE) * Math.PI * 48); return { height: each((x, y, i) => 0.5 + weave(x, y) * 0.2 + thread[i] * 0.2), tone: each((x, y, i) => 0.93 + weave(x, y) * 0.05 + thread[i] * 0.08) }; }
+  if (name === "leather") return flat(layered(44, 44, 89, 3), 0.8, 0.45);
+  if (name === "china") return flat(layered(4, 4, 91, 2), 0, 0.03);
   if (name === "render") return flat(layered(24, 24, 51, 4), 0.7, 0.3);
   if (name === "concrete") return flat(layered(40, 40, 57, 3), 0.6, 0.45);
   if (name === "metal") return flat(layered(6, 20, 61, 4), 0.25, 0.4);
@@ -176,15 +185,20 @@ export function createSkins() {
         .replace("#include <color_fragment>", `#include <color_fragment>
           int skinId = int(vSkin.z + .5); vec4 skin = uSkins[skinId]; vec2 skinAt = vSkin.xy / skin.x;
           vec4 rise = texture(uRelief, vec3(skinAt, float(skinId)));
+          // Where a tile is too small to see properly it fades towards its plain colour, so that it does not sparkle.
+          float tiny = smoothstep(1.6, 7., max(length(dFdx(skinAt)), length(dFdy(skinAt))) * 512.);
+          vec3 mark = mix(texture(uColour, vec3(skinAt, float(skinId))).rgb, textureLod(uColour, vec3(skinAt, float(skinId)), 7.).rgb, tiny * .55);
           // A second, much larger pass of soft marks stops the tiles from showing.
-          diffuseColor.rgb *= texture(uColour, vec3(skinAt, float(skinId))).rgb * 2. * mix(1., .45 + 1.1 * texture(uColour, vec3(vSkin.xy * .031 + .37, 5.)).g, skin.y < .6 ? .22 : 1.);`)
-        .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(skin.y * rise.b * 2., .04, 1.);")
+          diffuseColor.rgb *= mark * 2. * mix(1., .45 + 1.1 * texture(uColour, vec3(vSkin.xy * .031 + .37, 5.)).g, skin.y < .6 ? .22 : 1.);`)
+        .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(skin.y * rise.b * 2. + tiny * .12, .04, 1.);")
+        // A glow, where there is one, comes from light falling on the surface, so it takes the surface's own colour.
+        .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= diffuseColor.rgb * (1. - skin.z * .75);")
         .replace("#include <metalnessmap_fragment>", "float metalnessFactor = skin.z;")
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
           vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition); vec2 ux = dFdx(vSkin.xy), uy = dFdy(vSkin.xy);
           vec3 sideX = cross(py, normal), sideY = cross(normal, px), along = sideX * ux.x + sideY * uy.x, across = sideX * ux.y + sideY * uy.y;
           float span = max(dot(along, along), dot(across, across));
-          if (span > 0.) { vec2 lean = (rise.rg * 2. - 1.) * skin.w; normal = normalize(normal + (along * lean.x + across * lean.y) * inversesqrt(span)); }`);
+          if (span > 0.) { vec2 lean = (rise.rg * 2. - 1.) * skin.w * (1. - tiny * .85); normal = normalize(normal + (along * lean.x + across * lean.y) * inversesqrt(span)); }`);
     };
     return material;
   };

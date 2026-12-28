@@ -50,7 +50,12 @@ export class Railway {
   private glance = 0;
   private realistic = false;
   /** Pixels drawn for each one shown in the realistic mode, and the time a frame has been taking. */
-  private sharpness = 2;
+  /** Steps down on machines that cannot keep up. */
+  private easing = 0;
+  private sunClose = false;
+  /** Which way the sun comes from. */
+  private readonly from = new THREE.Vector3(-90, 150, 130);
+  private frames = 0;
   private pace = 0.016;
   private light = 1;
   private lampsOn = false;
@@ -212,7 +217,8 @@ export class Railway {
     this.sky.intensity = blend(a.glow, b.glow) * (this.realistic ? 0.5 : 1);
     if (this.realistic) this.sun.intensity *= 1.15;
     this.scene.environmentIntensity = 0.06 + light * 0.2;
-    this.sun.position.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
+    this.from.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
+    this.sun.position.copy(this.from).add(this.sun.target.position);
     // Detailed glass is clear, so only a little of the light inside catches it.
     this.materials.glass.emissiveIntensity = lampsOn ? (this.materials.fine ? 0.7 : 1.5) : 0;
     this.materials.globe.emissiveIntensity = lampsOn ? 1.5 : 0;
@@ -238,10 +244,13 @@ export class Railway {
     this.scene.add(this.world.group);
     this.setTrains(this.trains.map((t) => t.kind), true);
     this.realism?.show(this.realistic);
+    this.aimSun(false);
     this.sun.shadow.radius = this.realistic ? 2 : 1;
     this.sun.shadow.mapSize.setScalar(this.realistic ? 4096 : 2048);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
+    this.frames = 0;
+    this.renderer.shadowMap.autoUpdate = true;
     this.setLight(this.light, this.lampsOn);
     this.resize();
   }
@@ -351,10 +360,15 @@ export class Railway {
     this.last = now;
     this.advance(dt);
     if (this.realistic && this.realism) {
-      this.pace += ((this.last ? dt : 0.016) - this.pace) * 0.04;
-      // Slower machines get a softer picture rather than a jerky one.
-      if (this.pace > 0.036 && this.sharpness > 0.7) { this.sharpness -= 0.25; this.pace = 0.02; this.resize(); }
-      this.realism.render(this.viewing !== "cab" || this.riding === "outside");
+      // The first moments are slow everywhere. After that, slower machines get a slightly softer picture rather than a jerky one.
+      if (this.frames++ > 40) this.pace += (dt - this.pace) * 0.03;
+      if (this.pace > 0.044 && this.easing < 4) { this.easing++; this.pace = 0.02; this.resize(); }
+      // Trains creep so little between frames that their shadows can be drawn every other time.
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = this.frames % 2 === 0 || this.frames < 4;
+      const inside = this.within;
+      this.aimSun(inside);
+      this.realism.render(this.easing > 2 ? 0 : !inside ? 2.6 : 0.45);
     }
     else this.renderer.render(this.scene, this.camera);
   };
@@ -377,7 +391,9 @@ export class Railway {
       }
       const loco = t.vehicles[0].group;
       t.ahead.set(1, 0, 0).applyQuaternion(loco.quaternion);
-      t.headlight.position.copy(loco.position).addScaledVector(t.ahead, t.vehicles[0].length / 2 + 0.6).setY(railY + 3);
+      // From within the cab it shines from beyond the boiler that is drawn in front of the eyes.
+      const past = this.within && t === this.trains[this.driving] ? 9 : 0.6;
+      t.headlight.position.copy(loco.position).addScaledVector(t.ahead, t.vehicles[0].length / 2 + past).setY(railY + 3);
       t.headlight.target.position.copy(loco.position).addScaledVector(t.ahead, 60).setY(railY);
       this.smoke(dt, t);
       return placed;
@@ -396,7 +412,8 @@ export class Railway {
 
   private aim(dt: number) {
     const cam = this.camera, train = this.trains[this.driving] ?? this.trains[0], loco = train.vehicles[0].group, { ahead } = train;
-    cam.fov = this.viewing === "cab" ? 58 : 27;
+    // A tall screen needs a wider view to take in what is to either side.
+    cam.fov = this.viewing !== "cab" ? 27 : cam.aspect < 0.8 ? 72 : 58;
     const { riding } = this, coach = riding === "passenger" ? train.vehicles.find((v) => v.seats)! : null;
     // The coach being ridden in is swapped for its inside.
     this.trains.forEach((t) => t.vehicles.forEach((v) => { if (v.seats) v.group.visible = v !== coach; }));
@@ -422,7 +439,7 @@ export class Railway {
         this.show("coach", 0x7a3a30, 0, side);
         this.cab!.set(0, 0, this.lampsOn, this.light);
       }
-      cam.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.glance - side * 0.95);
+      cam.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.glance - side * (cam.aspect < 0.8 ? 0.72 : 0.95));
       cam.rotateX(-0.06);
     } else if (this.viewing === "cab") {
       cam.position.copy(loco.position).addScaledVector(ahead, train.vehicles[0].length / 2 + 0.8).setY(this.world.railY + 4.6);
@@ -444,6 +461,22 @@ export class Railway {
       this.frameBoard();
     }
     cam.updateProjectionMatrix();
+  }
+
+  /** Whether the view is from within a cab or coach that has an inside to see. */
+  private get within() { return this.viewing === "cab" && this.interior && this.riding !== "outside"; }
+
+  /** Sunlight and its shadows cover the whole railway or, from within a train, the part round the train more finely. */
+  private aimSun(close: boolean) {
+    const { target, shadow, position } = this.sun, at = this.camera.position, moved = Math.hypot(at.x - target.position.x, at.z - target.position.z);
+    if (close === this.sunClose && (!close || moved < 12)) return;
+    this.sunClose = close;
+    target.position.set(close ? at.x : 0, 0, close ? at.z : 0);
+    position.copy(this.from).add(target.position);
+    shadow.normalBias = close ? 0.1 : 0.25;
+    Object.assign(shadow.camera, close ? { left: -60, right: 60, top: 60, bottom: -60 } : { left: -165, right: 165, top: 125, bottom: -125 });
+    shadow.camera.updateProjectionMatrix();
+    target.updateMatrixWorld();
   }
 
   /** Where the view really is from: a train without coaches has nowhere to sit but the cab. */
@@ -529,7 +562,8 @@ export class Railway {
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
-    const ratio = Math.min(window.devicePixelRatio, this.realistic ? this.sharpness : w < 700 ? 2 : 1.75);
+    // The realistic mode draws as finely as the screen allows, up to a number of dots that the machine can hold.
+    const most = Math.sqrt((w < 700 ? 1.9e6 : 3.6e6) / (w * h)) * (1 - this.easing * 0.12), ratio = Math.min(window.devicePixelRatio, this.realistic ? most : w < 700 ? 2 : 1.75);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
     this.realism?.resize(Math.round(w * ratio), Math.round(h * ratio));

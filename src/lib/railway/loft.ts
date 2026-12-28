@@ -146,7 +146,20 @@ function buildings(k: Kit, glass: Kit, set: Setting, fine?: Fine) {
 }
 
 /** Things Ben has for beside the line. Where they stand is a suggestion. */
-function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan) {
+function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan, fine?: Fine) {
+  if (fine) {
+    const put = (what: Parameters<Fine["lineside"]>[2], x: number, y: number, turn = 0, colour?: number) => { const place = at(x, y, turn); k.at(PLAN, place); glass.at(PLAN, place); fine.lineside(k, glass, what, colour); };
+    if (set.crossing) put("crossing", ...set.crossing);
+    if (set.mail) put("mail", ...set.mail);
+    put("tower", ...set.tower);
+    put("crane", ...set.crane);
+    set.gauges.forEach(([x, y, turn], i) => put("gauge", x, y, turn, [0x6b4a33, 0xeee9dc][i]));
+    for (const [x, y, turn, colour] of set.huts) put("hut", x, y, turn, colour);
+    set.poles.forEach(([x, y], i) => put("pole", x, y, x > 1800 || x < 420 ? 0 : QUARTER, i === 5 ? 4 : 2));
+    set.cars.forEach(([x, y, turn, colour], i) => { k.at(PLAN, at(x, y, turn, 1)); glass.at(PLAN, at(x, y, turn, 1)); fine.car(k, glass, colour, (["saloon", "estate", "saloon", "van"] as const)[i % 4]); });
+    for (const [[x, z], [px, pz]] of deadEnds(plan)) { k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }); fine.lineside(k, glass, "buffers"); }
+    return;
+  }
   const put = ([x, y, turn = 0]: readonly [number, number, number?]) => k.at(PLAN, at(x, y, turn));
   const white = 0xf4f4f0;
   if (set.crossing) {
@@ -186,10 +199,11 @@ function deadEnds({ track }: LoftPlan): Pt[][] {
     .filter(([e, p]) => track.every((line) => line.every((q) => Math.hypot(q[0] - e[0], q[1] - e[1]) > 2.5 || line.includes(p))));
 }
 
-function lamps(k: Kit, glass: Kit, set: Setting) {
+function lamps(k: Kit, glass: Kit, set: Setting, fine?: Fine) {
   for (const [x, y] of set.lamps) {
-    k.at(PLAN, at(x, y, 0, 17)).tube(1.1, 1.6, 44, 0x24483a, {}, 8);
-    glass.at(PLAN, at(x, y, 0, 17)).add(new THREE.SphereGeometry(4, 10, 8), 0xffffff, { y: 46 });
+    k.at(PLAN, at(x, y, 0, 17));
+    if (fine) fine.lineside(k, glass, "lamp", 0x24483a); else k.tube(1.1, 1.6, 44, 0x24483a, {}, 8);
+    glass.at(PLAN, at(x, y, 0, 17)).add(new THREE.SphereGeometry(3.8, 18, 12), 0xffffff, { y: 46 });
   }
 }
 
@@ -210,7 +224,7 @@ function tufts(set: Setting, plan: LoftPlan) {
   for (let i = 0; i < 62000; i++) {
     const x = 6 + rand() * (LOFT.width - 12), y = 6 + rand() * (LOFT.depth - 12), [sx, sz] = toScene(x, y);
     if (solid.some(([x0, y0, x1, y1]) => x > x0 - 6 && x < x1 + 6 && y > y0 - 6 && y < y1 + 6) || track.some(([p, q]) => Math.abs(p - sx) < 3 && Math.abs(q - sz) < 3 && Math.hypot(p - sx, q - sz) < 3)) continue;
-    const [r, g, b] = groundColour(sx + 300, sz + 40, 18, 0), light = 0.5 + rand() * 0.32;
+    const [r, g, b] = groundColour(sx + 300, sz + 40, 18, 0), light = 0.72 + rand() * 0.24;
     spots.push(new THREE.Matrix4().compose(new THREE.Vector3(sx, 0.02, sz), new THREE.Quaternion().setFromAxisAngle(up, rand() * 6.3), new THREE.Vector3().setScalar(0.7 + rand() * 0.6)));
     tints.push(new THREE.Color().setRGB((r / 255) * light, (g / 255) * light, (b / 255) * light * 0.75, THREE.SRGBColorSpace));
   }
@@ -228,7 +242,7 @@ function tufts(set: Setting, plan: LoftPlan) {
   material.onBeforeCompile = (shader) => {
     // Both sides of a blade are lit alike, as they are too thin to have a dark side.
     shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;");
-    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y *= 1. - smoothstep(55., 110., distance(cameraPosition, (modelMatrix * instanceMatrix[3]).xyz));");
+    shader.vertexShader = shader.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.y *= 1. - smoothstep(45., 85., distance(cameraPosition, (modelMatrix * instanceMatrix[3]).xyz));");
   };
   const mesh = new THREE.InstancedMesh(blades, material, spots.length);
   spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, tints[i]); });
@@ -284,9 +298,9 @@ export function buildLoft(id: LoftPlanId, m: Materials) {
   const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), { fine } = m, paint = (fine?.kit() ?? new Kit()).at(PLAN), glass = (fine?.kit() ?? new Kit()).at(PLAN);
   boards(paint);
   buildings(paint, glass, set, fine);
-  lineside(paint, glass, set, plan);
+  lineside(paint, glass, set, plan, fine);
   const globes = new Kit().at(PLAN);
-  lamps(paint, globes, set);
+  lamps(paint, globes, set, fine);
   paint.at();
   layTrack(plan.track, RAIL_Y, group, fine);
   const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }, fine); });

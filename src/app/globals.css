@@ -66,13 +66,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .views, .seats { position: absolute; bottom: 1rem; left: 50%; translate: -50%; } .seats { bottom: 4.5rem; }
 .stage-busy { position: absolute; top: 45%; left: 50%; translate: -50%; padding: .5rem 1rem; border-radius: 99px; background: var(--page); }
 
-/* Full screen: the railway, with just the controller under it */
+/* Full screen: the railway, with the main controls under it and the rest one tap away */
 html.filled { overflow: hidden; }
 .stage[data-full="true"] { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: linear-gradient(var(--sky, var(--band)), var(--page)); }
 .stage[data-full="true"] .stage-view { flex: 1; min-height: 0; } .stage[data-full="true"] canvas { height: 100%; mask-image: none; touch-action: none; }
-.stage[data-full="true"] :is(.stage-note, .box-diagram, .box-levers, .box-drive .count, .box-train, .box-scale) { display: none; }
-.stage[data-full="true"] .box { display: block; padding-block: .6rem calc(.6rem + env(safe-area-inset-bottom)); }
-.stage[data-full="true"] .box-drive { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1.25rem; } .stage[data-full="true"] .box-read { margin: 0; } .stage[data-full="true"] .box-read span { display: none; }
+.stage[data-full="true"] :is(.stage-note, .box-diagram, .box-scale), .stage[data-full="true"] .box[data-more="false"] :is(.count, .box-train, .box-layout, .box-light, .box-levers button:not(.more, .whistle, .stop)) { display: none; }
+.stage[data-full="true"] .box { grid-template-columns: minmax(0, 1fr) 24rem; gap: .6rem 2rem; max-height: 65%; overflow-y: auto; padding-block: .6rem calc(.6rem + env(safe-area-inset-bottom)); }
+.stage[data-full="true"] .box-drive { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; } .stage[data-full="true"] .box-drive > * { margin: 0; }
+.stage[data-full="true"] .box-train { flex: 1 1 15rem; } .stage[data-full="true"] .regulator { flex: 1 1 9rem; width: auto; min-width: 0; } .stage[data-full="true"] .box-read span { display: none; }
+.stage[data-full="true"] .box-levers { grid-column: auto; grid-template-columns: repeat(6, minmax(0, 1fr)); } .stage[data-full="true"] .box-levers :is(.more, .whistle, .stop) { grid-column: span 2; order: 2; padding-inline: .3rem; text-align: center; font-weight: 700; }
+.box-layout { flex: 1 1 8rem; }
 
 /* Signal box: chocolate and cream, the Great Western's own colours */
 .box { background: var(--choc); color: var(--cream); display: grid; grid-template-columns: 17rem minmax(14rem, 1fr) auto; gap: 1.5rem 2.75rem; align-items: center; padding: 1.25rem max(1.25rem, calc((100% - 72rem) / 2)); --focus: var(--gorse); }
@@ -99,8 +102,8 @@ html.filled { overflow: hidden; }
 .box-train { display: flex; align-items: center; gap: .6rem; margin-bottom: .6rem; }
 .box-train label { flex: none; width: 7rem; display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; cursor: pointer; }
 .box-train input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--gorse); }
-.box-train select { flex: 1; min-width: 0; min-height: 2.75rem; padding: 0 .6rem; font: inherit; font-weight: 700; color: var(--cream); background: var(--choc-deep); border: 1px solid var(--choc-line); border-radius: .5rem; cursor: pointer; }
-.box-train select:hover { border-color: var(--cream-soft); }
+:is(.box-train select, .box-layout) { flex: 1; min-width: 0; min-height: 2.75rem; padding: 0 .6rem; font: inherit; font-weight: 700; color: var(--cream); background: var(--choc-deep); border: 1px solid var(--choc-line); border-radius: .5rem; cursor: pointer; }
+:is(.box-train select, .box-layout):hover { border-color: var(--cream-soft); }
 .box-train option:disabled { color: var(--cream-soft); }
 .stage-note { padding: 1rem max(1.25rem, calc((100% - 72rem) / 2)); background: var(--page); color: var(--soft); }
 .box-levers { display: grid; grid-template-columns: repeat(6, 3.4rem); gap: .5rem; }
@@ -205,6 +208,7 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .views { bottom: .75rem; } .seats { top: .5rem; bottom: auto; } .seats span { padding-inline: .75rem; } .zoom, .looks { bottom: 4.5rem; }
   .box { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .box-diagram { display: none; }
+  .stage[data-full="true"] .box { grid-template-columns: minmax(0, 1fr); }
   .box-levers button { padding-inline: .6rem; } .box-light { order: 1; }
   .split, .next, .coast .wrap { grid-template-columns: 1fr; }
   .facts div { grid-template-columns: 7.5rem 1fr; }
@@ -228,7 +232,11 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .guide-lines { margin: 0; padding-inline: 1.25rem; }
   .guide-lines section { min-height: 0; padding-block: 3.5rem; }
 }
-@media (max-height: 30rem) { .stage[data-full="true"] .seats { top: .5rem; bottom: auto; } }
+@media (max-height: 30rem) {
+  .stage[data-full="true"] .seats { top: .5rem; bottom: auto; }
+  .stage[data-full="true"] .box { grid-template-columns: minmax(0, 1fr) 21rem; }
+  .stage[data-full="true"]:has(.box[data-more="true"]) :is(.seats, .zoom) { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }

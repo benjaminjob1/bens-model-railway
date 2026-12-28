@@ -56,12 +56,20 @@ export class CabInterior {
   private readonly speed: THREE.Object3D | null;
   private readonly handle = new THREE.Group();
 
+  private readonly inside: ReturnType<Fine["coach"]> | null = null;
+
   constructor(style: CabStyle, colour: number, private readonly fine?: Fine) {
     this.key = cabKey(style, colour, fine);
     this.paint = fine?.material() ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide });
+    if (style === "coach" && fine) {
+      this.speed = null;
+      this.inside = fine.coach(this.paint, colour);
+      this.group.add(this.inside.group);
+      return;
+    }
     const k = this.kit();
     this.speed = style === "steam" ? this.steam(k, colour) : style === "diesel" ? this.diesel(k, colour) : this.coach(k, colour);
-    this.group.add(k.mesh(this.paint, false), this.handle);
+    this.group.add(k.mesh(this.paint, !!fine), this.handle);
   }
   /** One unit here is about a metre, or 1.3 cm on the model. */
   private kit() { return this.fine?.kit(1.3, 0.02) ?? new Kit(); }
@@ -203,6 +211,12 @@ export class CabInterior {
 
   /** Moves the controls and lights the cab. */
   set(throttle: number, mph: number, lamps: boolean, light: number) {
+    if (this.fine) {
+      // Daylight bounces round the inside, and lit lamps warm it.
+      const paint = this.paint as THREE.MeshStandardMaterial;
+      paint.emissive.setRGB(0.95, 1, 1.05).multiplyScalar(light * (this.inside ? 0.2 : 0.06)).add(new THREE.Color(0xffb870).multiplyScalar(lamps ? (this.inside ? 0.36 : 0.2) - light * 0.2 : 0));
+      if (this.inside) this.inside.glow.emissiveIntensity = lamps ? 1.5 : 0.08;
+    }
     if (!this.speed) return;
     this.speed.rotation.z = Math.PI * (0.75 - 1.5 * Math.min(1, mph / 90));
     if (this.key.startsWith("steam")) this.handle.rotation.z = 0.9 - Math.abs(throttle) * 1.5;
@@ -217,6 +231,7 @@ export class CabInterior {
     this.dials.forEach((d) => { d.map!.dispose(); d.dispose(); });
     if (!this.fine) this.paint.dispose();
     this.fire.dispose();
+    this.inside?.dispose();
   }
 }
 

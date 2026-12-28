@@ -161,7 +161,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       }
       assert.ok(without > 0 && without < trains.length);
     }),
-    await check('Full screen fills the window, keeps the controller, and closes', async page => {
+    await check('Full screen fills the window, keeps every control, and closes', async page => {
       await ready(page);
       const stage = page.locator('.stage'), before = await stage.boundingBox();
       for (const leave of ['button', 'key']) {
@@ -175,6 +175,22 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
         const speed = await slider.inputValue();
         await slider.press('ArrowLeft');
         assert.notEqual(await slider.inputValue(), speed);
+        const button = name => page.locator('.box').getByRole('button', { name });
+        for (const name of ['Whistle', /^(Start|Stop)$/]) assert.ok(await button(name).isVisible(), `${name} is always there`);
+        await button('All controls').click();
+        for (const name of ['Signal', 'Sound', 'Lamps', 'points', 'Whistle', 'Fewer']) {
+          // Points are named after the place they are at.
+          const one = name === 'points' ? page.locator('.box .points').first() : button(name);
+          await one.scrollIntoViewIfNeeded();
+          const b = await one.boundingBox();
+          assert.ok(b.y >= 0 && b.y + b.height <= window[1] + 1, `${name} can be reached`);
+        }
+        for (const name of ['Train', 'Layout']) assert.ok(await page.getByRole('combobox', { name }).isVisible());
+        assert.ok(await page.getByRole('slider', { name: 'Light' }).isVisible() && await page.getByText('Two trains').isVisible());
+        // Changing the layout stays in full screen.
+        await page.getByRole('combobox', { name: 'Layout' }).selectOption(leave === 'button' ? 'a' : 'c');
+        await ready(page);
+        assert.equal(await stage.getAttribute('data-full'), 'true');
         if (leave === 'button') await page.getByRole('button', { name: 'Close' }).click(); else await page.keyboard.press('Escape');
         await page.waitForFunction(() => document.querySelector('.stage').dataset.full !== 'true');
       }
