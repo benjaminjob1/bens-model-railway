@@ -1,6 +1,8 @@
 // What people sharing a railway say to each other. Used by the browser and the server, and free of both so it can be tested in Node.
 // Nothing here identifies anyone: people are only Driver 1, Driver 2 and so on.
 
+import { isMix } from "../railway/mix.ts";
+
 export const MOST_PEOPLE = 8;
 /** Longest message allowed, in characters. A full snapshot of positions is under 3,000. */
 export const LONGEST = 8000;
@@ -19,7 +21,7 @@ const name: Rule = (v) => typeof v === "string" && /^[a-z0-9-]{1,20}$/.test(v);
  * include it in the values given to `room.offer` and the changes taken from `room.listen`.
  */
 export const SHARED: Record<string, Rule> = {
-  layout: one("a", "b", "c", "d", "e", "f", "harbour"),
+  layout: one("a", "b", "c", "d", "e", "f", "g", "harbour"), mix: isMix,
   train0: name, train1: (v) => v === null || name(v),
   power0: whole(-60, 100), power1: whole(-60, 100),
   signal: flag, "lever.station": one(0, 1), "lever.storage": one(0, 1), "lever.in": one(0, 1), "lever.out": one(0, 1),

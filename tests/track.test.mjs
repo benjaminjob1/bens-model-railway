@@ -4,13 +4,14 @@ import { Network, Road, nextSpeed, scaleMph } from "../src/lib/railway/network.t
 import { HARBOUR } from "../src/lib/railway/track.ts";
 import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
 import { OUTLINES, SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
+import { MIXES, PLACES, SECTIONS, USUAL_MIX, isMix, putIn, sectionAt } from "../src/lib/railway/mix.ts";
 import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
 import { clockText, hourFor, hoursPassed, skyAt } from "../src/lib/railway/clock.ts";
 import { PLANES, THROW, coverage, lens, meets, ray, seen } from "../src/lib/railway/projector-plan.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
-const SHORT = { a: 85, b: 139, c: 139, d: 139, e: 139, f: 139, harbour: 88 };
+const SHORT = { a: 85, b: 139, c: 139, d: 139, e: 139, f: 139, g: 139, harbour: 88 };
 
 for (const [name, plan] of Object.entries(PLANS)) {
   test(`${name}: every piece of track meets the next, in line`, () => {
@@ -243,4 +244,11 @@ test("Light from the projector lands on a wall, and that spot is back where it w
     for (const p of PLANES) assert.ok(p.n[0] * hit.at[0] + p.n[1] * hit.at[1] + p.n[2] * hit.at[2] <= p.d + 1e-6, "inside the loft");
   }
   assert.equal(meets([0, 50, 0], [0, 0, 1]), null, "the open side has no wall");
+});
+
+test("Swapping a section keeps every place filled with something that fits", () => {
+  assert.ok(MIXES.every(([, mix]) => isMix(mix)));
+  let mix = USUAL_MIX;
+  for (const place of PLACES) for (const s of SECTIONS.filter((q) => q.kind === place.kind)) { mix = putIn(mix, place.id, s.id); assert.ok(isMix(mix), mix); assert.equal(sectionAt(mix, place.id), s.id); }
+  for (const bad of ["", "beach", "beach.beach.headland.mountain.village", "river_viaduct.beach.headland.headland.village", 3, null]) assert.equal(isMix(bad), false);
 });

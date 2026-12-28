@@ -5,12 +5,15 @@ import { noise, random } from "./landscape";
 import { PLAN, at, blades, boards, buffers, lamps, loftStreets, plant, roof, yard } from "./loft";
 import { BASE, LOFT, LOFT_PLANS, toScene, type ScenicId } from "./loft-plan";
 import { OUTLINES } from "./loft-sets";
+import { PLACES, USUAL_MIX, type Mix, type PlaceId } from "./mix";
+import { compose, outlineOf } from "./modular";
 import type { Pt } from "./network";
 import sea from "./scenic-d.json";
 import mountain from "./scenic-e.json";
 import canal from "./scenic-f.json";
 import { buildSignal, layTrack } from "./scenery";
-import { SCENERY, building, type Item } from "./scenic-items";
+import { readGround, type Drawing } from "./scenic-data";
+import { SCENERY, building } from "./scenic-items";
 import { buildMoving, layRoads, strip } from "./streets";
 import type { Materials } from "./trains";
 
@@ -18,18 +21,8 @@ import type { Materials } from "./trains";
 // Drawings are in millimetres: x across the loft, y away from the end wall and z above the boards.
 
 type P3 = [x: number, y: number, z: number];
-interface Water { kind: string; level?: number; width?: number; poly?: number[][]; path?: number[][] }
-interface Drawing {
-  ground: { step: number; cols: number; rows: number; surfaces: string[]; heights: string; surface: string };
-  tunnels: { lines: number[][][]; portals: { x: number; y: number; heading: number }[] }[];
-  bridges: { style: string; deck: number[]; spans: number; width?: number; lines: number[][][] }[];
-  water: Water[]; walls: { from: number[]; to: number[]; top: number; foot: number; thick: number }[];
-  platforms: number[][]; roads: { width: number; path: number[][] }[]; items: Item[]; trees: { x: number; y: number; z: number; height: number; kind: string }[];
-  locks?: { x: number; y: number; length: number; width: number; low: number; high: number; gates: number[][] }[];
-  aqueduct?: { path: number[][]; width: number; water: number; parapet: number; soffit: number; arches: { centre: number[]; span: number }[] };
-  weir?: { x: number; y: number; width: number; high: number; low: number };
-}
-const DRAWINGS: Record<ScenicId, Drawing> = { d: sea, e: mountain, f: canal };
+const PACKED = { d: sea, e: mountain, f: canal };
+const drawing = (id: ScenicId, mix: Mix): Drawing => { if (id === "g") return compose(mix); const { ground, ...rest } = PACKED[id]; return { ...rest, ground: readGround(ground) }; };
 
 const [GX0, GY0, GX1, GY1] = LOFT.gap, QUARTER = Math.PI / 2, HALF = 28, SPRING = 50, WALL = 98;
 const STONE = 0xa89c86, GOLD = 0xc7a873, PALE = 0xd3cab6, CONCRETE = 0xb5b1a5, IRON = 0x4a5257, SOOT = 0x4b4640, FOAM = 0xe6f1f2, EARTH = 0x7a5c3e;
@@ -70,9 +63,6 @@ class Faces {
   geometry() { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3)); return g; }
 }
 
-/** Repeated numbers are written once, as value x count. */
-const unpack = (text: string) => text.split(" ").flatMap((t) => { const [v, n = "1"] = t.split("x"); return Array<number>(+n).fill(+v); });
-
 class Land {
   readonly z: number[];
   readonly surface: number[];
@@ -81,11 +71,10 @@ class Land {
   private readonly cols: number;
   private readonly rows: number;
   constructor(readonly d: Drawing, private readonly base: number) {
-    const { cols, rows, heights, surface } = d.ground, filled = unpack(heights);
-    for (let i = 0; i < filled.length; i++) if (i % cols) filled[i] += filled[i - 1];
-    this.cols = cols; this.rows = rows; this.surface = unpack(surface);
+    const { cols, rows, kinds } = d.ground;
+    this.cols = cols; this.rows = rows; this.surface = kinds;
     // Carry the land a little way over the edge of the gap, so that it can be cut off cleanly there.
-    let z = filled;
+    let { z } = d.ground;
     for (let pass = 0; pass < 2; pass++) z = z.map((v, i) => { if (v >= 0) return v; const near = [i - 1, i + 1, i - cols, i + cols].map((j) => z[j]).filter((n) => n >= 0); return near.length ? near.reduce((a, b) => a + b) / near.length : v; });
     this.z = z;
     const lines = (n: number, extra: number[]) => [...new Set([...Array.from({ length: n }, (_, i) => i * 10), ...extra])].sort((a, b) => a - b);
@@ -255,8 +244,10 @@ function tunnels(k: Kit, d: Drawing, base: number, fine?: Fine) {
 /** Locks, the aqueduct and the weir. */
 function canals(k: Kit, wet: Kit, land: Land, d: Drawing, fine?: Fine) {
   const level = (g: number[][], half: number, z: number, colour: number) => wet.add(along(walk(g, 10).points, [[-half, z], [half, z]]), colour);
-  for (const { x, y, length, width, low, high, gates } of d.locks ?? []) {
-    const ends = [[x, y - length / 2], [x, y + length / 2]], half = width / 2;
+  for (const { x, y, length, width, turn, low, high, gates } of d.locks ?? []) {
+    const a = (turn * Math.PI) / 180, c = Math.cos(a), n = Math.sin(a), end = (by: number) => [x + c * by, y + n * by], ends = [end(-length / 2), end(length / 2)], half = width / 2;
+    // The water is higher beyond one end.
+    const up = land.water(...(end(length / 2 + 16) as [number, number])) > land.water(...(end(-length / 2 - 16) as [number, number])) ? 1 : -1;
     level(ends, half, low, WATER.canal);
     if (fine) fine.as(k, "stone");
     for (const s of [-1, 1]) k.add(along(walk(ends, 20).points, [[s * half, low - 14], [s * half, high + 7], [s * (half + 12), high + 7], [s * (half + 12), low - 14]]), PALE);
@@ -264,7 +255,7 @@ function canals(k: Kit, wet: Kit, land: Land, d: Drawing, fine?: Fine) {
     // Each pair of gates points up the hill, against the water.
     for (const [gx, gy] of gates) for (const s of [-1, 1]) {
       const reach = half / Math.cos(0.32);
-      k.at(PLAN, at(gx + s * half, gy, s > 0 ? Math.PI - 0.32 : 0.32, low - 12)).box(reach, high - low + 16, 4, 0x2b2a28, { x: reach / 2 }).box(52, 5, 5, 0x2b2a28, { x: -16, y: high - low + 20 }).box(10, 5.4, 5.4, 0xf0eee6, { x: -38, y: high - low + 19.8 });
+      k.at(PLAN, at(gx - n * s * half, gy + c * s * half, a - s * QUARTER + s * up * 0.32, low - 12)).box(reach, high - low + 16, 4, 0x2b2a28, { x: reach / 2 }).box(52, 5, 5, 0x2b2a28, { x: -16, y: high - low + 20 }).box(10, 5.4, 5.4, 0xf0eee6, { x: -38, y: high - low + 19.8 });
     }
     k.at(PLAN);
   }
@@ -302,8 +293,23 @@ function tufts(land: Land, d: Drawing, track: Pt[]) {
   return blades(spots, tints);
 }
 
-export function buildScenic(id: ScenicId, m: Materials) {
-  const plan = LOFT_PLANS[id], set = OUTLINES[id], d = DRAWINGS[id], base = BASE[id], up = base / 10, { fine } = m, group = new THREE.Group(), kit = () => (fine?.kit() ?? new Kit()).at(PLAN);
+/** Shows where the sections meet. One of them can stand out. */
+function outlines(y: number) {
+  const group = new THREE.Group(), all = PLACES.map(({ id }) => {
+    const corners = outlineOf(id), mid = [0, 1].map((i) => corners.reduce((sum, p) => sum + p[i], 0) / corners.length), ring = [...corners, corners[0]].map(([a, b]) => toScene(a + Math.sign(mid[0] - a) * 5, b + Math.sign(mid[1] - b) * 5));
+    const k = new Kit();
+    for (let i = 1; i < ring.length; i++) { const [[ax, az], [bx, bz]] = [ring[i - 1], ring[i]], l = Math.hypot(bx - ax, bz - az); k.box(l + 0.7, 0.05, 0.7, 0xffffff, { x: (ax + bx) / 2, y, z: (az + bz) / 2, turn: Math.atan2(-(bz - az), bx - ax) }); }
+    const mesh = k.mesh(new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false, toneMapped: false }), false);
+    mesh.renderOrder = 5;
+    group.add(mesh);
+    return { id, mesh };
+  });
+  group.visible = false;
+  return { group, show(on: boolean, chosen: PlaceId | null) { group.visible = on; for (const { id, mesh } of all) (mesh.material as THREE.MeshBasicMaterial).opacity = id === chosen ? 1 : 0.4; } };
+}
+
+export function buildScenic(id: ScenicId, m: Materials, mix: Mix = USUAL_MIX) {
+  const plan = LOFT_PLANS[id], set = OUTLINES[id], d = drawing(id, mix), base = BASE[id], up = base / 10, { fine } = m, group = new THREE.Group(), kit = () => (fine?.kit() ?? new Kit()).at(PLAN);
   const paint = kit(), glass = kit(), wet = kit(), globes = new Kit().at(PLAN), land = new Land(d, base);
   boards(paint);
   const plain = fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
@@ -341,7 +347,7 @@ export function buildScenic(id: ScenicId, m: Materials) {
   surface.position.y = moving.group.position.y = up;
   paint.at();
   layTrack(plan.track, up + 0.95, group, fine);
-  const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, y: land.height(x, y) / 10, z: sz, turn: (heading * Math.PI) / 180 }, fine); });
+  const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, y: (id === "g" ? base : land.height(x, y)) / 10, z: sz, turn: (heading * Math.PI) / 180 }, fine); });
   const shell = roof(fine), wagons = yard(m, set, plan, up + 0.95);
   const water = wet.mesh(fine ? m.paint : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05 }));
   water.castShadow = false;
@@ -353,5 +359,7 @@ export function buildScenic(id: ScenicId, m: Materials) {
   }
   plant(group, leafy, firs, fine);
   if (fine) group.add(tufts(land, d, plan.track.flat()));
-  return { group, signals, moving, arrange: wagons.arrange, inside: shell.inside };
+  const marks = id === "g" ? outlines(up + 0.6) : undefined;
+  if (marks) group.add(marks.group);
+  return { group, signals, moving, arrange: wagons.arrange, inside: shell.inside, mark: marks?.show };
 }

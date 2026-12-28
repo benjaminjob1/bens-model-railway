@@ -58,7 +58,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       const names = await train.locator('option').allInnerTexts();
       assert.equal(names.length, 7);
       for (const label of names) { await train.selectOption({ label }); await page.waitForTimeout(150); }
-      for (const [name, heading, count] of [['Plan A', 'Drive the loft railway', 7], ['Plan B', 'Drive the loft railway', 7], ['Beach', 'Drive the sea wall', 7], ['Mountain', 'Drive the mountain line', 7], ['Canal', 'Drive the canal valley', 7], ['Harbour', 'Drive the harbour railway', 2], ['Plan C', 'Drive the loft railway', 7]]) {
+      for (const [name, heading, count] of [['Plan A', 'Drive the loft railway', 7], ['Plan B', 'Drive the loft railway', 7], ['Beach', 'Drive the sea wall', 7], ['Mountain', 'Drive the mountain line', 7], ['Canal', 'Drive the canal valley', 7], ['Mix', 'Mix and match', 7], ['Harbour', 'Drive the harbour railway', 2], ['Plan C', 'Drive the loft railway', 7]]) {
         await page.getByText(name, { exact: true }).click();
         await ready(page);
         assert.equal(await page.locator('h1').innerText(), heading);

@@ -54,6 +54,7 @@ export const LAYOUTS: Record<LayoutId, Layout> = {
   d: loft("d", "Plan D: two tracks along a sea wall, with a beach, red cliffs, two tunnels, a pier and an estuary bridge. It uses plan B's track.", [["Beach", 0, -58], ["Estuary", -80, 4]], LOFT_TRAINS, "Drive the sea wall", "An idea for the loft, inspired by Dawlish and Teignmouth.", "Beach"),
   e: loft("e", "Plan E: a single line through a mountain and round a curved viaduct, with a loch, a waterfall and a distillery. It needs its own track plan.", [["Mountain", 12, -72], ["Loch", -64, -8], ["Station", 0, 78]], LOFT_TRAINS, "Drive the mountain line", "An idea for the loft, inspired by Glenfinnan.", "Mountain"),
   f: loft("f", "Plan F: a canal climbs three locks and crosses over the railway and a river on an aqueduct. It uses plan C's track.", [["River", 40, -58], ["Locks", -66, 0], ["Canal", 0, 68]], LOFT_TRAINS, "Drive the canal valley", "An idea for the loft, inspired by Avoncliff.", "Canal"),
+  g: loft("g", "Plan G: the station stays put, and five places round the loft take scenery that you can swap. Every section joins the next with the track in the same place.", [["Station", 0, 78]], LOFT_TRAINS, "Mix and match", "An idea for the loft, with a bit of each scenic plan.", "Mix"),
   harbour: {
     plan: HARBOUR, name: "Harbour", title: "Drive the harbour railway",
     about: "An imagined layout, made up for this site. It is not a plan for the real one.",

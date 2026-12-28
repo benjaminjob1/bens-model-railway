@@ -10,7 +10,7 @@ type Draw = (k: Kit, glass: Kit, item: Item, n: number, fine?: Fine) => void;
 const SIDES = [-1, 1], WHITE = 0xf4f2ea, SLATE = 0x59636b, DARK = 0x2b2a28, TIMBER = 0x7a5a3a, RED = 0xb23a2f, STONE = 0xa89c86, GOLD = 0xc7a873, ROCK = 0xa9523a;
 const LOOKS: Record<string, { wall: number; skin: "render" | "brick" | "stone" | "planks"; paint: number }> = {
   station: { wall: 0xd9c8a0, skin: "stone", paint: 0x54291c }, church: { wall: 0xa79c87, skin: "stone", paint: 0x54291c }, warehouse: { wall: 0x9a5a42, skin: "brick", paint: 0x3d5a3d }, boathouse: { wall: 0x4f7488, skin: "planks", paint: 0xeeebe0 },
-  cottage: { wall: 0xefe6d2, skin: "render", paint: 0x2f5f73 }, inn: { wall: 0xf1ead8, skin: "render", paint: 0x2b2a28 }, distillery: { wall: 0xe9e6dc, skin: "render", paint: 0x2f4a3a }, signal_box: { wall: 0xd8c9a0, skin: "planks", paint: 0x54291c },
+  farm: { wall: 0xb5a184, skin: "stone", paint: 0x3d5a3d }, cottage: { wall: 0xefe6d2, skin: "render", paint: 0x2f5f73 }, inn: { wall: 0xf1ead8, skin: "render", paint: 0x2b2a28 }, distillery: { wall: 0xe9e6dc, skin: "render", paint: 0x2f4a3a }, signal_box: { wall: 0xd8c9a0, skin: "planks", paint: 0x54291c },
   mill: { wall: 0xc2a878, skin: "stone", paint: 0x3d5a3d }, lock_cottage: { wall: 0xefe6d2, skin: "render", paint: 0x2b2a28 }, goods_shed: { wall: 0xb59c70, skin: "stone", paint: 0x54291c },
 };
 const TERRACE = [0xe7c9b4, 0xbfd3d6, 0xefe0b0, 0xd9d3e0, 0xf1ece0, 0xc9d9b8];
@@ -149,6 +149,12 @@ export const SCENERY: Record<string, Draw> = {
     k.add(new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, -depth / 2), GOLD);
     const wall = new THREE.Shape().moveTo(-l, road - 2).lineTo(-l, road + 11).quadraticCurveTo(-l * 0.3, top + 20, 0, top + 20).quadraticCurveTo(l * 0.3, top + 20, l, road + 11).lineTo(l, road - 2).quadraticCurveTo(l * 0.3, top + 7, 0, top + 7).quadraticCurveTo(-l * 0.3, top + 7, -l, road - 2);
     for (const side of SIDES) k.add(new THREE.ExtrudeGeometry(wall, { depth: 5, bevelEnabled: false, curveSegments: 14 }).translate(0, 0, side > 0 ? depth / 2 - 5 : -depth / 2), GOLD);
+  },
+  swing_bridge(k, _, { length = 90, depth = 30, height = 12 }, n, fine) {
+    if (fine) fine.as(k, "planks");
+    k.box(length, 3, depth, 0x9b7b52, { y: height - 3 });
+    if (fine) fine.as(k, "wood");
+    for (const s of SIDES) { k.box(length, 1.6, 1.6, WHITE, { y: height + 12, z: s * (depth / 2 - 1) }); for (let x = -length / 2 + 2; x <= length / 2; x += (length - 4) / 5) k.box(1.6, 13, 1.6, WHITE, { x, y: height, z: s * (depth / 2 - 1) }); }
   },
   water_wheel(k, _, { height = 70 }, n, fine) {
     if (fine) fine.as(k, "wood");

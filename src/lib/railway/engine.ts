@@ -9,6 +9,7 @@ import { Traffic, type Movement } from "./traffic";
 import { Projection } from "./projection";
 import type { Projecting } from "./projector-plan";
 import type { Snapshot } from "@/lib/room/protocol";
+import { USUAL_MIX, type Mix, type PlaceId } from "./mix";
 import { createWorld, streetsOf, type World } from "./worlds";
 
 export interface Frame {
@@ -106,7 +107,7 @@ export class Railway {
   private inward = 0;
   calm = false;
 
-  constructor(private readonly layout: LayoutId, trains: string[], private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void) {
+  constructor(private readonly layout: LayoutId, trains: string[], private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void, private mix: Mix = USUAL_MIX) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -117,7 +118,7 @@ export class Railway {
       paint, body: paint,
       glass, globe: new THREE.MeshStandardMaterial({ color: 0xf6efdc, roughness: 0.4, emissive: 0xffc56a, emissiveIntensity: 0 }),
     };
-    const world = this.world = createWorld(layout, this.materials);
+    const world = this.world = createWorld(layout, this.materials, mix);
     this.network = new Network(LAYOUTS[layout].plan);
     this.traffic = new Traffic(streetsOf(layout));
     this.centre.set(...world.board.look);
@@ -273,13 +274,8 @@ export class Railway {
     }
     const materials = this.realistic ? this.realism!.materials : this.plain;
     if (materials === this.materials) return;
-    // The whole railway is built again from the other set of models, and the trains carry on from where they were.
     this.materials = materials;
-    this.scene.remove(this.world.group);
-    this.world.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-    this.world = createWorld(this.layout, materials);
-    this.scene.add(this.world.group);
-    this.setTrains(this.trains.map((t) => t.kind), true);
+    this.rebuild();
     this.realism?.show(this.realistic);
     this.aimSun(false);
     this.sun.shadow.radius = this.realistic ? 2 : 1;
@@ -290,6 +286,28 @@ export class Railway {
     this.renderer.shadowMap.autoUpdate = true;
     this.setLight(this.light, this.lampsOn);
     this.resize();
+  }
+
+  /** Changes the scenery sections on the layout that has them. */
+  setMix(mix: Mix) {
+    if (mix === this.mix) return;
+    this.mix = mix;
+    if (this.layout !== "g") return;
+    this.rebuild();
+    this.setLight(this.light, this.lampsOn);
+  }
+  /** Shows where the sections meet, with one standing out. */
+  mark(on: boolean, chosen: PlaceId | null) { this.marked = [on, chosen]; this.world.mark?.(on, chosen); }
+  private marked: [boolean, PlaceId | null] = [false, null];
+
+  /** The whole railway is built again, and the trains carry on from where they were. */
+  private rebuild() {
+    this.scene.remove(this.world.group);
+    this.world.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.world = createWorld(this.layout, this.materials, this.mix);
+    this.world.mark?.(...this.marked);
+    this.scene.add(this.world.group);
+    this.setTrains(this.trains.map((t) => t.kind), true);
   }
 
   dispose() {
@@ -394,7 +412,7 @@ export class Railway {
 
   private readonly tick = (now: number) => {
     this.handle = requestAnimationFrame(this.tick);
-    const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0.016;
+    const dt = this.last ? Math.min(0.25, (now - this.last) / 1000) : 0.016;
     this.last = now;
     this.advance(dt);
     if (this.realistic && this.realism) {
@@ -414,10 +432,14 @@ export class Railway {
   /** Move everything on by dt seconds. Public so a test can step the scene without waiting for frames. */
   advance(dt: number) {
     const { network, world } = this, { railY } = world, { plan } = LAYOUTS[this.layout];
-    // The gates and the trains wait for each other, as on a real line.
-    network.gatesShut = !plan.crossing || this.traffic.shut;
-    network.advance(dt);
-    this.traffic.tick(dt, network.nearCrossing);
+    // Slow devices draw fewer pictures but keep the same time, so that people in a room stay together.
+    for (let left = dt; left > 1e-6; left -= 0.05) {
+      const t = Math.min(0.05, left);
+      // The gates and the trains wait for each other, as on a real line.
+      network.gatesShut = !plan.crossing || this.traffic.shut;
+      network.advance(t);
+      this.traffic.tick(t, network.nearCrossing);
+    }
     world.moving.pose(this.traffic, this.shown);
     this.trains.forEach((t) => { t.gone += t.run.speed * dt; });
     const spots = this.trains.map((t) => {

@@ -4,6 +4,7 @@ import { BASE, LOFT, isScenic, type LoftPlanId } from "./loft-plan";
 import { OUTLINES, SETTINGS } from "./loft-sets";
 import { RAIL_Y, buildLoft, loftStreets } from "./loft";
 import { buildScenic } from "./scenic";
+import type { Mix, PlaceId } from "./mix";
 import type { Moving } from "./streets";
 import type { Streets } from "./traffic";
 import { buildLoftTrain, locoStyle } from "./loft-trains";
@@ -27,6 +28,8 @@ export interface World {
   buildTrain(id: string): Vehicle[];
   /** Parks whatever these trains are not using. */
   arrange?(trains: string[]): void;
+  /** Shows the outlines of sections that can be swapped, with one standing out. */
+  mark?(on: boolean, chosen: PlaceId | null): void;
   /** Shown only from within: it would hide the railway from outside. */
   inside?: THREE.Object3D;
   makesSmoke(id: string, x: number): boolean;
@@ -36,10 +39,10 @@ export interface World {
   watch(camera: THREE.PerspectiveCamera, look: THREE.Vector3, loco: THREE.Vector3, portrait: boolean, dt: number): void;
 }
 
-function loft(id: LoftPlanId, m: Materials): World {
-  const { group, signals, moving, arrange, inside } = isScenic(id) ? buildScenic(id, m) : buildLoft(id, m), base = BASE[id] / 10, { glow } = isScenic(id) ? OUTLINES[id] : SETTINGS[id];
+function loft(id: LoftPlanId, m: Materials, mix?: Mix): World {
+  const { group, signals, moving, arrange, inside, mark } = isScenic(id) ? buildScenic(id, m, mix) : { ...buildLoft(id, m), mark: undefined }, base = BASE[id] / 10, { glow } = isScenic(id) ? OUTLINES[id] : SETTINGS[id];
   return {
-    group, signals, moving, arrange, inside, railY: base + RAIL_Y,
+    group, signals, moving, arrange, inside, mark, railY: base + RAIL_Y,
     lamps: glow.map(([x, y, z, power]) => [x, y + base, z, power]),
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },
@@ -78,4 +81,4 @@ function harbour(m: Materials): World {
 }
 
 export const streetsOf = (id: LayoutId): Streets => (id === "harbour" ? HARBOUR_STREETS : loftStreets(id));
-export const createWorld = (id: LayoutId, m: Materials): World => (id === "harbour" ? harbour(m) : loft(id, m));
+export const createWorld = (id: LayoutId, m: Materials, mix?: Mix): World => (id === "harbour" ? harbour(m) : loft(id, m, mix));

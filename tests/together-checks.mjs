@@ -92,10 +92,22 @@ await check("Changes go both ways, and settle", async () => {
 });
 await check("The trains are in the same place on both", async () => {
   await a.waitForTimeout(4000);
-  const apart = [];
-  for (let i = 0; i < 6; i++) { const [p, q] = await Promise.all([front(a), front(b)]); apart.push(Math.hypot(p[0] - q[0], p[1] - q[1])); await a.waitForTimeout(400); }
-  console.log("     apart by", apart.map((d) => d.toFixed(1)).join(", "), "cm");
-  assert.ok(apart.sort((x, y) => x - y)[3] < 3, `apart by ${apart}`);
+  // Slow pages draw only a few times a second, so note when each picture was drawn and compare the same moments.
+  const trail = (p) => p.locator(".d-train circle").first().evaluate((c) => new Promise((done) => {
+    const seen = [], watch = new MutationObserver(() => seen.push([Date.now(), ...c.getAttribute("transform").match(/-?[\d.]+/g).map(Number)]));
+    watch.observe(c, { attributes: true, attributeFilter: ["transform"] });
+    setTimeout(() => { watch.disconnect(); done(seen); }, 5000);
+  }));
+  const [p, q] = await Promise.all([trail(a), trail(b)]), apart = [];
+  for (const [t, x, y] of p) {
+    const i = q.findIndex((o) => o[0] >= t);
+    if (i < 1) continue;
+    const [u, v] = [q[i - 1], q[i]], f = (t - u[0]) / (v[0] - u[0]);
+    apart.push(Math.hypot(x - u[1] - (v[1] - u[1]) * f, y - u[2] - (v[2] - u[2]) * f));
+  }
+  apart.sort((m, n) => m - n);
+  console.log(`     drawn ${p.length} and ${q.length} times in 5 s; apart by ${apart[apart.length >> 1]?.toFixed(1)} cm, at most ${apart.at(-1)?.toFixed(1)} cm`);
+  assert.ok(apart.length > 4 && apart[apart.length >> 1] < 3 && Math.hypot(p.at(-1)[1] - p[0][1], p.at(-1)[2] - p[0][2]) > 5, "too far apart, or not moving");
 });
 await check("A new layout and two trains reach the others, camera and heading aside", async () => {
   await a.getByText("Plan B", { exact: true }).click();
@@ -106,6 +118,18 @@ await check("A new layout and two trains reach the others, camera and heading as
   await a.waitForTimeout(1000);
   const all = (p) => p.locator(".box-train select").evaluateAll((s) => s.map((e) => e.value));
   assert.deepEqual(await all(a), await all(b));
+});
+await check("Swapped scenery reaches the others", async () => {
+  await a.getByText("Mix", { exact: true }).click();
+  await until("the mix", () => b.getByRole("radio", { name: "Mix" }).isChecked());
+  for (const p of [a, b]) { await p.waitForSelector('canvas[data-ready="true"]'); await button(p, "Swap scenery").click(); }
+  await a.getByRole("combobox", { name: "Back", exact: true }).selectOption("canal");
+  await until("the canal", async () => (await b.getByRole("combobox", { name: "Back", exact: true }).inputValue()) === "canal");
+  await button(b, "Seaside").click();
+  await until("the seaside", async () => (await a.getByRole("combobox", { name: "Back", exact: true }).inputValue()) === "beach");
+  for (const p of [a, b]) await button(p, "Done").last().click();
+  await a.getByText("Plan B", { exact: true }).click();
+  await until("plan B again", () => b.getByRole("radio", { name: "Plan B" }).isChecked());
 });
 await check("An invite link joins straight away, full screen too", async () => {
   c = await visit(`/?room=${code}`, 1000);

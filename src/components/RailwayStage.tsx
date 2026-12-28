@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DAY_LENGTHS, clockText, hourFor, skyAt } from "@/lib/railway/clock";
 import type { Frame, Railway } from "@/lib/railway/engine";
 import { LAYOUTS, canPair, type LayoutId, type Seat, type TrainChoice, type View } from "@/lib/railway/layouts";
+import { MIXES, PLACES, SECTIONS, USUAL_MIX, isMix, putIn, sectionAt, type Mix, type PlaceId } from "@/lib/railway/mix";
 import type { Option, Pt, Waiting } from "@/lib/railway/network";
 import type { Movement } from "@/lib/railway/traffic";
 import { AIMS, SCENES, type Projecting } from "@/lib/railway/projector-plan";
@@ -13,8 +14,9 @@ import type { Controls } from "@/lib/room/protocol";
 import Together from "./Together";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
 
+const MIX_KEY = "railway-mix";
 const SOUND_KEY = "railway-sound";
-const CHOICES: LayoutId[] = ["a", "b", "c", "d", "e", "f", "harbour"];
+const CHOICES: LayoutId[] = ["a", "b", "c", "d", "e", "f", "g", "harbour"];
 /** Trains that can really run here together, whatever was asked for. */
 function pick(layout: LayoutId, first: string, second: string | null) {
   const { trains } = LAYOUTS[layout], a = trains.find((t) => t.id === first) ?? trains[0], b = trains.find((t) => t.id === second);
@@ -36,12 +38,15 @@ export default function RailwayStage() {
   const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night, cycle: false, dayLength: chosen?.dayLength ?? DAY_LENGTHS.usual };
   // The time the cycle has reached, which carries on when the layout changes.
   const hour = useRef(11);
+  // The scenery sections are kept for next time. In a room they follow the others, without changing what is kept.
+  const kept = usePreference(MIX_KEY), [shared, setShared] = useState<Mix>(), mix = shared ?? (isMix(kept) ? kept : USUAL_MIX);
   // People who share this railway through a room share its controls. How each of them looks at it stays their own.
   const [room] = useState(() => new RoomLink());
   const [meeting, setMeeting] = useState(false);
   const { road, movement, people, magnets, projector: { on: projector, scene, aim, mapped, beam } } = look, { light, lamps, cycle, dayLength } = lighting;
-  useEffect(() => { room.offer({ layout, light, lamps, cycle, dayLength, road, movement, people, magnets, projector, scene, aim, mapped, beam }); });
+  useEffect(() => { room.offer({ layout, mix, light, lamps, cycle, dayLength, road, movement, people, magnets, projector, scene, aim, mapped, beam }); });
   useEffect(() => room.listen((given) => {
+    if ("mix" in given) setShared(given.mix as Mix);
     if ("layout" in given) setLayout(given.layout as LayoutId);
     const sky = only(given, "light", "lamps", "cycle", "dayLength");
     if (Object.keys(sky).length) setChosen((old) => {
@@ -79,7 +84,7 @@ export default function RailwayStage() {
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
       <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })}
-        hour={hour} full={full} onFull={fill} onLayout={setLayout} room={room} onMeet={() => setMeeting(true)} />
+        mix={mix} onMix={(next) => { setShared(next); writePreference(MIX_KEY, next); }} hour={hour} full={full} onFull={fill} onLayout={setLayout} room={room} onMeet={() => setMeeting(true)} />
       <Together room={room} open={meeting} onOpen={setMeeting} />
     </>
   );
@@ -88,8 +93,8 @@ export default function RailwayStage() {
 /** The controls with these names, out of a change. */
 const only = (given: Controls, ...names: string[]) => Object.fromEntries(names.filter((n) => n in given).map((n) => [n, given[n]]));
 
-function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, dayLength }, hour, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets, projector }, onLook, full, onFull, onLayout, room, onMeet }: {
-  layout: LayoutId; hour: React.RefObject<number>; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
+function Stage({ layout, mix, onMix, lighting: { light: setLight, lamps: setLamps, cycle, dayLength }, hour, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets, projector }, onLook, full, onFull, onLayout, room, onMeet }: {
+  layout: LayoutId; mix: Mix; onMix: (mix: Mix) => void; hour: React.RefObject<number>; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
   full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void; room: RoomLink; onMeet: () => void;
 }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
@@ -196,6 +201,9 @@ function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, da
     if ("signal" in given) setClear(given.signal as boolean);
     setLevers((old) => ({ ...old, ...Object.fromEntries(Object.keys(old).filter((id) => `lever.${id}` in given).map((id) => [id, given[`lever.${id}`] as Option])) }));
   }), [room, layout]);
+  // The sections of the layout made for swapping. Their outlines show while they are being chosen.
+  const mixable = layout === "g", [mixing, setMixing] = useState(false), [place, setPlace] = useState<PlaceId | null>(null);
+  useEffect(() => { if (status === "ready") railway.current?.mark(mixing, place); }, [status, mixing, place]);
   // Building the detailed railway takes a moment, so say so before it starts.
   const [building, setBuilding] = useState(false);
   useEffect(() => {
@@ -204,11 +212,13 @@ function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, da
     const t = setTimeout(async () => {
       setBuilding(realistic);
       await new Promise((done) => setTimeout(done, 40));
-      if (!gone) await railway.current?.setRealistic(realistic).catch(() => {});
+      if (gone) return;
+      railway.current?.setMix(mix);
+      await railway.current?.setRealistic(realistic).catch(() => {});
       if (!gone) setBuilding(false);
     });
     return () => { gone = true; clearTimeout(t); };
-  }, [status, realistic]);
+  }, [status, realistic, mix]);
 
   // At the end of the line a train rests, then comes back the way it went.
   const ended = live.waiting.map((w) => w === "end").join();
@@ -268,6 +278,7 @@ function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, da
         <div className="looks">
           <button type="button" aria-expanded={tools} aria-label={tools ? "Fewer view options" : "View options"} onClick={() => onLook({ tools: !tools })}>{tools ? "Less" : "View"}</button>
           <button type="button" aria-pressed={full} onClick={() => onFull(!full)}>{full ? "Close" : "Full screen"}</button>
+          {mixable && <button type="button" aria-expanded={mixing} onClick={() => setMixing(!mixing)}>{mixing ? "Done" : "Swap scenery"}</button>}
           {tools && <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>}
           {(tools || full || bare) && <button type="button" className="bare" aria-label={bare ? "Show controls" : "Hide controls"} onClick={() => onLook({ bare: !bare })}>{bare ? "Show" : "Hide"}</button>}
           {together && <button type="button" className="here" aria-label={`${others.length} driving together. Open the room`} onClick={onMeet}>{phase === "back" ? "Reconnecting" : `${others.length} here`}</button>}
@@ -291,6 +302,11 @@ function Stage({ layout, lighting: { light: setLight, lamps: setLamps, cycle, da
       </div>
 
       <div className="box" data-more={more} data-held={Boolean(waiting || locked)}>
+        {mixing && <div className="mixer" role="group" aria-label="Swap scenery">
+          <div className="mixer-sets">{MIXES.map(([name, set]) => <button key={name} type="button" aria-pressed={mix === set} onClick={() => onMix(set)}>{name}</button>)}</div>
+          {PLACES.map(({ id, name, kind }) => <label key={id} className="box-pick" onPointerEnter={() => setPlace(id)}><span>{name}</span><select aria-label={name} value={sectionAt(mix, id)} onFocus={() => setPlace(id)} onChange={(e) => { setPlace(id); onMix(putIn(mix, id, e.target.value)); }}>
+            {SECTIONS.filter((s) => s.kind === kind).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>)}
+        </div>}
         <svg className="box-diagram" viewBox={diagram.box} data-layout={layout} aria-hidden="true">
           {diagram.extra.map(([name, path]) => <path key={name} className={`d-${name}`} d={path} />)}
           <g className="d-line">

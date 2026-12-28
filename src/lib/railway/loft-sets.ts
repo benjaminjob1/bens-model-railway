@@ -60,6 +60,11 @@ export const OUTLINES: Record<ScenicId, Outline> = {
     glow: [[0, 12, -82, 230], [-60, 14, 40, 200], [62, 14, 20, 170], [0, 14, 64, 230]],
     loop: upAndDown(553, 1076, 553, 1424), cars: 2, walks: [{ corners: [[1100, 1615, 4], [1100, 1629, 4], [1500, 1629, 4], [1500, 1615, 4]], people: 4 }], parked: [["blidworth", "warrener", "bp", "ne"], ["clay", "stevenson", "pratts"]],
   },
+  g: {
+    platforms: [[790, 1834, 1440, 1905], [362, 975, 430, 1300]], lamps: [[850, 1890], [1380, 1890], [374, 1040], [374, 1240]],
+    glow: [[0, 14, 88, 230], [70, 14, 12, 200], [-50, 14, 40, 170], [-20, 14, 64, 200]],
+    loop: upAndDown(478, 1030, 478, 1430), cars: 2, walks: [], parked: [["clay", "stevenson", "pratts"]],
+  },
 };
 
 export const SETTINGS: Record<Exclude<LoftPlanId, ScenicId>, Setting> = {
