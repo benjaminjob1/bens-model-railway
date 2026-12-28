@@ -119,6 +119,15 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByRole('link', { name: 'Helston branch' }).click();
       await page.waitForFunction(() => document.querySelector('.guide-map nav a[aria-current]')?.textContent === 'Helston branch', null, { timeout: 8000 });
     }, { context: { viewport: { width: 1280, height: 800 } } }),
+    await check('On a phone the map leaves only a slim strip, which follows and picks the line', async page => {
+      await page.goto(URL + '/real-railways');
+      const line = page.getByRole('combobox', { name: 'Line' });
+      await line.selectOption({ label: 'Helston branch' });
+      await page.waitForFunction(() => Math.abs(document.getElementById('helston').getBoundingClientRect().top - 80) < 3, null, { timeout: 8000 });
+      assert.equal(await line.inputValue(), 'helston');
+      assert.ok((await page.locator('.guide-strip').boundingBox()).height <= 82);
+      assert.ok(await page.evaluate(() => document.querySelector('.guide-map').getBoundingClientRect().bottom < 0));
+    }),
     await check('Site works when browser storage is blocked', async page => {
       await page.getByRole('button', { name: 'Night' }).click();
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'night');

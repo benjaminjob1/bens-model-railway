@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import SouthWestMap from "./SouthWestMap";
+import SouthWestMap, { LineStrip } from "./SouthWestMap";
 import { LINES } from "@/lib/lines";
 
-/** The map stays in view and follows whichever line is being read. */
+/** The map stays in view and follows whichever line is being read. On phones it scrolls away and leaves a slim strip. */
 export default function LineGuide() {
   const [active, setActive] = useState(LINES[0].id);
 
@@ -32,6 +32,10 @@ export default function LineGuide() {
         <nav aria-label="Lines">
           {LINES.map((l) => <a key={l.id} href={`#${l.id}`} aria-current={active === l.id ? "true" : undefined}>{l.name}</a>)}
         </nav>
+      </div>
+      <div className="guide-strip">
+        <select aria-label="Line" value={active} onChange={(e) => go(e.target.value)}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+        <LineStrip active={active} />
       </div>
       <div className="guide-lines">
         {LINES.map((l) => (
