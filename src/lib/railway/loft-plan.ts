@@ -1,7 +1,7 @@
-// Ben's loft: the boards round the hatch, and track plan C on them.
+// The loft at Mum's house: the boards round the hatch, and the three track plans that fit on them.
 // Plan sizes are millimetres: x across the loft, y away from the end wall. The scene is in centimetres,
 // turned so that the end wall is at the back.
-import type { Plan, Pt } from "./track";
+import { Road, THROAT, circuitWithLoop, type Option, type Plan, type Pt } from "./network.ts";
 
 export const LOFT = {
   width: 2225, depth: 1940,
@@ -34,22 +34,97 @@ function lay([x, y]: [number, number], heading: number, pieces: Piece[]): Pt[] {
   return out;
 }
 
-const STATION_POINTS: [number, number] = [1531.5, 129.5], LOOP_POINTS: [number, number] = [188.5, 1306], YARD_POINTS: [number, number] = [1531.5, 1811];
+/** Track moves 67 mm sideways through a set of points and the curve after it. */
+const LEFT: Piece[] = [["left", 438, 22.5], ["right", 438, 22.5]], RIGHT: Piece[] = [["right", 438, 22.5], ["left", 438, 22.5]];
+const bend = (side: "left" | "right", radius = 505): Piece => [side, radius, 90];
 
-const toLoop: Piece[] = [["left", 438, 22.5], ["right", 438, 22.5]];
+export type LoftPlanId = "a" | "b" | "c";
+/** Where a signal stands on the boards, and the way its trains are heading in degrees. */
+export interface Post { x: number; y: number; heading: number }
+export interface LoftPlan extends Plan { posts: Post[] }
 
-/** Where the signal stands, just before the level crossing. */
-export const LOFT_SIGNAL = { x: 1990, y: 800 };
+/** One circuit with a long passing loop and two sidings. */
+function planC(): LoftPlan {
+  const station: [number, number] = [1531.5, 129.5], loop: [number, number] = [188.5, 1306], yard: [number, number] = [1531.5, 1811], signal = 800;
+  const shared = lay(loop, 90, [bend("right"), ["straight", 838], bend("right"), ["straight", 671], bend("right")]);
+  const roads: [Pt[], Pt[]] = [
+    lay(station, 180, [["straight", 838], bend("right"), ["straight", 671.5]]),
+    lay(station, 180, [...RIGHT, ["straight", 503], bend("right", 438), ["straight", 335], ...LEFT]),
+  ];
+  const sidings = [lay(yard, 180, [...LEFT, ["straight", 504]]), lay(yard, 180, [...LEFT, ...LEFT, ["straight", 336]])];
+  return {
+    ...circuitWithLoop(shared, roads), track: [shared, ...roads, ...sidings], sidings,
+    // Just before the level crossing.
+    signals: [{ section: "shared", at: (505 * Math.PI + 838 + (loop[1] - signal)) / 10, facing: 1 }], posts: [{ x: 1990, y: signal, heading: -90 }],
+    berths: [{ section: "road0", tail: 6 }, { section: "road1", tail: 6 }],
+  };
+}
 
-export const LOFT_PLAN: Plan = {
-  shared: lay(LOOP_POINTS, 90, [["right", 505, 90], ["straight", 838], ["right", 505, 90], ["straight", 671], ["right", 505, 90]]),
-  roads: {
-    1: lay(STATION_POINTS, 180, [["straight", 838], ["right", 505, 90], ["straight", 671.5]]),
-    2: lay(STATION_POINTS, 180, [["right", 438, 22.5], ["left", 438, 22.5], ["straight", 503], ["right", 438, 90], ["straight", 335], ["left", 438, 22.5], ["right", 438, 22.5]]),
-  },
-  sidings: [
-    lay(YARD_POINTS, 180, [...toLoop, ["straight", 504]]),
-    lay(YARD_POINTS, 180, [...toLoop, ...toLoop, ["straight", 336]]),
-  ],
-  signalAt: (505 * Math.PI + 838 + (LOOP_POINTS[1] - LOFT_SIGNAL.y)) / 10,
-};
+/** Two circuits, one inside the other, joined by two crossovers. One siding. */
+function planB(): LoftPlan {
+  const signal = 1000, top = 1810, inner = 1743, west = 693.1, east = 1531.5;
+  const outerRound = lay([west, top], 180, [bend("left"), ["straight", 670], bend("left"), ["straight", 838.4], bend("left"), ["straight", 670], bend("left")]);
+  const outerTop = lay([east, top], 180, [["straight", 838.4]]);
+  const across = lay([east, top], 180, LEFT), back = lay([1028.7, inner], 180, RIGHT);
+  const innerTop = lay([1196.3, inner], 180, [["straight", 167.6]]);
+  const innerRound = lay([1028.7, inner], 180, [["straight", 335.2], bend("left", 438), ["straight", 670], bend("left", 438), ["straight", 838], bend("left", 438), ["straight", 670], bend("left", 438), ["straight", 335.2]]);
+  const sidings = [lay([255.5, 1305], -90, [...LEFT, ["straight", 335]])];
+  return {
+    sections: {
+      outerRound: { points: outerRound, zones: ["outer"] }, outerTop: { points: outerTop, zones: ["outer"], when: ["in", 0] },
+      innerRound: { points: innerRound, zones: ["inner"] }, innerTop: { points: innerTop, zones: ["inner"] },
+      across: { points: across, zones: ["outer", "inner"], when: ["in", 1] }, back: { points: back, zones: ["outer", "inner"], when: ["out", 1] },
+    },
+    joints: [
+      { stem: ["outerRound", 1], branches: [["outerTop", 0], ["across", 0]], lever: "in" },
+      { stem: ["innerTop", 0], branches: [["innerRound", 1], ["across", 1]], lever: "in" },
+      { stem: ["innerTop", 1], branches: [["innerRound", 0], ["back", 0]], lever: "out" },
+      { stem: ["outerRound", 0], branches: [["outerTop", 1], ["back", 1]], lever: "out" },
+    ],
+    levers: [{ id: "in", name: "Outer line", options: ["Stay outer", "Cross to inner"] }, { id: "out", name: "Inner line", options: ["Stay inner", "Cross to outer"] }],
+    track: [outerRound, outerTop, innerRound, innerTop, across, back, ...sidings], sidings,
+    signals: [
+      { section: "outerRound", at: (505 * Math.PI * 1.5 + 670 + 838.4 + (signal - 635)) / 10, facing: 1 },
+      { section: "innerRound", at: (335.2 + 438 * Math.PI * 1.5 + 670 + 838 + (signal - 635)) / 10, facing: 1 },
+    ],
+    posts: [{ x: 2085, y: signal, heading: 90 }, { x: 1922, y: signal, heading: 90 }],
+    // Both trains start at the station.
+    berths: [{ section: "outerRound", tail: 146 }, { section: "innerRound", tail: 170 }],
+  };
+}
+
+/** A line from a station to two storage roads, run end to end. */
+function planA(): LoftPlan {
+  const x = 331, top = 1915, station: [number, number] = [x, 574], store: [number, number] = [2011, 574];
+  const main = lay(station, -90, [bend("left"), ["straight", 670], bend("left")]);
+  const platform = lay([x, top], -90, [["straight", 1341]]), stores = [lay(store, 90, [["straight", 1173]]), lay(store, 90, [...RIGHT, ["straight", 838]])];
+  // Laid from the points outwards, then turned round so that trains leave the station forwards.
+  const siding = lay(station, 90, [...LEFT, ...LEFT, ["straight", 671]]).reverse(), far = lay(station, 90, [...LEFT, ...LEFT, ...LEFT, ["straight", 336]]);
+  const loop = lay([x, 1580], -90, [...RIGHT, ["straight", 336], ...LEFT]);
+  const sections: Plan["sections"] = { main: { points: main, zones: ["main"] } }, joints: Plan["joints"] = [
+    { stem: ["main", 0], branches: [["leave0", 1], ["leave1", 1]], lever: "station" },
+    { stem: ["main", 1], branches: [["arrive0", 0], ["arrive1", 0]], lever: "storage" },
+  ];
+  [platform, siding].forEach((road, i) => {
+    const r = new Road(road), [stand, leave] = r.cut(r.length - THROAT), when = ["station", i as Option] as const, zone = `station${i}`;
+    sections[zone] = { points: stand, zones: [zone], when };
+    sections[`leave${i}`] = { points: leave, zones: ["main", zone], when };
+    joints.push({ stem: [zone, 1], branches: [[`leave${i}`, 0]] });
+  });
+  stores.forEach((road, i) => {
+    const [arrive, stand] = new Road(road).cut(THROAT), when = ["storage", i as Option] as const, zone = `store${i}`;
+    sections[`arrive${i}`] = { points: arrive, zones: ["main", zone], when };
+    sections[zone] = { points: stand, zones: [zone], when };
+    joints.push({ stem: [`arrive${i}`, 1], branches: [[zone, 0]] });
+  });
+  const west = (505 * Math.PI) / 2;
+  return {
+    sections, joints, levers: [{ id: "station", name: "Station", options: ["Platform", "Siding"] }, { id: "storage", name: "Storage", options: ["Road 1", "Road 2"] }],
+    track: [main, platform, ...stores, siding, far, loop], sidings: [far, loop],
+    signals: [{ section: "main", at: (west + 950 - 836) / 10, facing: 1 }, { section: "main", at: (west + 1290 - 836) / 10, facing: -1 }],
+    posts: [{ x: 950, y: 115, heading: 0 }, { x: 1290, y: 23, heading: 180 }],
+    berths: [{ section: "station0", tail: 3 }, { section: "store0", tail: 3 }],
+  };
+}
+
+export const LOFT_PLANS: Record<LoftPlanId, LoftPlan> = { a: planA(), b: planB(), c: planC() };

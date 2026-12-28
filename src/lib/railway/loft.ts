@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { Kit, type Place } from "./kit";
 import { groundColour, noise, random } from "./landscape";
-import { LOFT, LOFT_PLAN, LOFT_SIGNAL, toScene } from "./loft-plan";
+import { LOFT, LOFT_PLANS, toScene, type LoftPlan, type LoftPlanId } from "./loft-plan";
+import { SETTINGS, type Box, type Setting } from "./loft-sets";
 import { buildWagon, wagonsIn, type WagonName } from "./loft-trains";
 import { buildSignal, layTrack, treeModel } from "./scenery";
-import { Road } from "./track";
+import { Road, type Pt } from "./network";
 import type { Materials } from "./trains";
 
-// The board surface is y = 0. Everything in white card is a platform or building Ben does not have yet.
+// The board surface is y = 0. Everything in white card is a platform or building that is still to come.
 
 export const RAIL_Y = 0.95;
 const FLOOR = -LOFT.boardHeight / 10, CARD = 0xf3f0e7, CARD_EDGE = 0xd9d4c6, PINE = 0xc79a63, FRAME = 0xb0824f, DARK = 0x1b1c1e;
@@ -15,14 +16,6 @@ const FLOOR = -LOFT.boardHeight / 10, CARD = 0xf3f0e7, CARD_EDGE = 0xd9d4c6, PIN
 const PLAN: Place = { x: LOFT.width / 20, z: -LOFT.depth / 20, turn: Math.PI, scale: 0.1 };
 const QUARTER = Math.PI / 2;
 const at = (x: number, y: number, turn = 0, z = 0): Place => ({ x, y: z, z: -y, turn });
-
-type Box = readonly [x0: number, y0: number, x1: number, y1: number];
-const PLATFORMS: Box[] = [[700, 30, 1520, 106], [720, 219, 1200, 285]];
-const ROADS: Box[] = [[1895, 696, 2225, 742], [1660, 500, 1700, 940], [1700, 696, 1900, 742]];
-/** x, y, length, depth, height, turned a quarter */
-const BUILDINGS: [number, number, number, number, number, boolean][] = [
-  [1790, 600, 130, 62, 88, true], [1790, 850, 150, 64, 95, true], [960, 340, 300, 70, 105, false], [430, 1005, 260, 130, 110, true], [1050, 1575, 260, 100, 100, false],
-];
 
 /** Height of the roof above the boards, in millimetres, with the sides at their lowest. */
 function headroom(x: number) {
@@ -116,10 +109,10 @@ function roof() {
   return group;
 }
 
-function buildings(k: Kit, glass: Kit) {
-  for (const p of PLATFORMS) slab(k, p, 0, 17, CARD);
-  for (const p of ROADS) slab(k, p, -1, 2, 0x77756f);
-  for (const [x, y, l, d, h, turned] of BUILDINGS) {
+function buildings(k: Kit, glass: Kit, set: Setting) {
+  for (const p of set.platforms) slab(k, p, 0, 17, CARD);
+  for (const p of set.roads) slab(k, p, -1, 2, 0x77756f);
+  for (const { x, y, length: l, depth: d, height: h, turned } of set.buildings) {
     const place = at(x, y, turned ? QUARTER : 0), wall = h * 0.62, bays = Math.max(2, Math.round(l / 55));
     k.at(PLAN, place).box(l, wall, d, CARD).roof(l + 8, h - wall, d + 10, CARD_EDGE, { y: wall }).box(9, 22, 9, CARD_EDGE, { x: l * 0.3, y: h * 0.85 });
     glass.at(PLAN, place);
@@ -129,39 +122,48 @@ function buildings(k: Kit, glass: Kit) {
 }
 
 /** Things Ben has for beside the line. Where they stand is a suggestion. */
-function lineside(k: Kit, glass: Kit) {
-  const put = (x: number, y: number, turn = 0) => k.at(PLAN, at(x, y, turn));
+function lineside(k: Kit, glass: Kit, set: Setting, plan: LoftPlan) {
+  const put = ([x, y, turn = 0]: readonly [number, number, number?]) => k.at(PLAN, at(x, y, turn));
   const white = 0xf4f4f0;
-  put(2036, 719, QUARTER).box(70, 5, 92, 0x6d6a66).box(58, 9, 13, 0x54514d);
-  for (const z of [-44, 44]) {
-    k.box(74, 2.5, 2.5, white, { y: 24, z }).box(74, 2.5, 2.5, white, { y: 13, z });
-    for (const x of [-37, 0, 37]) k.box(2.5, 26, 2.5, white, { x, z });
+  if (set.crossing) {
+    put(set.crossing).box(70, 5, 92, 0x6d6a66).box(58, 9, 13, 0x54514d);
+    for (const z of [-44, 44]) {
+      k.box(74, 2.5, 2.5, white, { y: 24, z }).box(74, 2.5, 2.5, white, { y: 13, z });
+      for (const x of [-37, 0, 37]) k.box(2.5, 26, 2.5, white, { x, z });
+    }
   }
-  put(1130, 1880, Math.PI).box(245, 5, 55, 0x4a2f22).box(60, 34, 38, 0xe8b41c, { x: -70, y: 5, z: 2 }).box(66, 3, 44, 0x4a2f22, { x: -70, y: 39, z: 2 }).box(4, 44, 4, DARK, { x: 40, y: 5, z: -14 });
-  put(330, 1230);
+  if (set.mail) put(set.mail).box(245, 5, 55, 0x4a2f22).box(60, 34, 38, 0xe8b41c, { x: -70, y: 5, z: 2 }).box(66, 3, 44, 0x4a2f22, { x: -70, y: 39, z: 2 }).box(4, 44, 4, DARK, { x: 40, y: 5, z: -14 });
+  put(set.tower);
   for (const x of [-13, 13]) for (const z of [-13, 13]) k.box(4, 62, 4, 0x53504b, { x, z });
   k.tube(24, 24, 34, 0x5d3f33, { y: 62 }, 20).tube(25, 25, 3, DARK, { y: 96 }, 20);
-  put(745, 1590).tube(3, 3, 56, 0x2f5b43).box(28, 4, 4, 0x2f5b43, { x: 12, y: 54 }).tube(2, 2, 26, 0xb03029, { x: 25, y: 28 });
-  ([[800, 1744, 0x6b4a33], [620, 1678, 0xeee9dc]] as const).forEach(([x, y, c]) => put(x, y).tube(2, 2, 72, c, { z: 26 }).box(2.5, 2.5, 42, c, { y: 70, z: 8 }).box(1.5, 1.5, 34, 0x444444, { y: 62 }));
-  ([[1330, 1590, 0, 0xd9b93a], [1690, 1560, 0.4, 0xd9b93a], [570, 330, 0, 0x2b2b2c], [1880, 1290, QUARTER, 0x8a6846], [335, 1330, QUARTER, 0x8a6846]] as const).forEach(([x, y, turn, c]) => {
-    put(x, y, turn).box(38, 26, 28, c).roof(42, 9, 33, 0x4c4a48, { y: 26 }).box(11, 20, 1, 0x2f6b45, { z: 14 });
-    glass.at(PLAN, at(x, y, turn)).box(8, 8, 28.8, 0xffffff, { x: 12, y: 12 });
+  put(set.crane).tube(3, 3, 56, 0x2f5b43).box(28, 4, 4, 0x2f5b43, { x: 12, y: 54 }).tube(2, 2, 26, 0xb03029, { x: 25, y: 28 });
+  set.gauges.forEach((spot, i) => {
+    const c = [0x6b4a33, 0xeee9dc][i];
+    put(spot).tube(2, 2, 72, c, { z: 26 }).box(2.5, 2.5, 42, c, { y: 70, z: 8 }).box(1.5, 1.5, 34, 0x444444, { y: 62 });
   });
-  ([[1935, 960], [1935, 1150], [1935, 1340], [1800, 1660], [350, 700], [1560, 1690]] as const).forEach(([x, y], i) => {
-    put(x, y, x > 1800 || x < 420 ? 0 : QUARTER).tube(1.1, 1.5, 105, 0x4a3a2c, {}, 8);
+  for (const [x, y, turn, c] of set.huts) {
+    put([x, y, turn]).box(38, 26, 28, c).roof(42, 9, 33, 0x4c4a48, { y: 26 }).box(11, 20, 1, 0x2f6b45, { z: 14 });
+    glass.at(PLAN, at(x, y, turn)).box(8, 8, 28.8, 0xffffff, { x: 12, y: 12 });
+  }
+  set.poles.forEach(([x, y], i) => {
+    put([x, y, x > 1800 || x < 420 ? 0 : QUARTER]).tube(1.1, 1.5, 105, 0x4a3a2c, {}, 8);
     for (let n = 0; n < (i === 5 ? 4 : 2); n++) k.box(2, 2, 26, 0x4a3a2c, { y: 98 - n * 7 });
   });
-  ([[1682, 640, QUARTER, 0xb3261e], [1682, 860, -QUARTER, 0xd8b21c], [1800, 727, 0, 0x2f6fb0], [2130, 711, 0, 0x5b8f5a]] as const).forEach(([x, y, turn, c]) =>
-    put(x, y, turn).box(53, 8, 21, c, { y: 4 }).box(28, 8, 18, 0x28333a, { x: -2, y: 12 }).box(25, 1.5, 17, c, { x: -2, y: 20 }));
-  for (const siding of LOFT_PLAN.sidings) {
-    const [x, z] = siding[siding.length - 1];
-    k.at({ x, z, scale: 0.1 }).box(5, 8, 30, 0xb3261e, { y: 14 }).box(4, 16, 4, DARK, { z: -9 }).box(4, 16, 4, DARK, { z: 9 }).box(16, 3, 22, DARK, { x: 5, y: 2 });
+  for (const [x, y, turn, c] of set.cars) put([x, y, turn]).box(53, 8, 21, c, { y: 4 }).box(28, 8, 18, 0x28333a, { x: -2, y: 12 }).box(25, 1.5, 17, c, { x: -2, y: 20 });
+  for (const end of deadEnds(plan)) {
+    const [[x, z], [px, pz]] = end;
+    k.at({ x, z, turn: Math.atan2(-(z - pz), x - px), scale: 0.1 }).box(5, 8, 30, 0xb3261e, { y: 14 }).box(4, 16, 4, DARK, { z: -9 }).box(4, 16, 4, DARK, { z: 9 }).box(16, 3, 22, DARK, { x: 5, y: 2 });
   }
 }
 
-function lamps(k: Kit, glass: Kit) {
-  const spots: [number, number][] = [[780, 44], [1010, 44], [1240, 44], [1470, 44], [800, 262], [1120, 262]];
-  for (const [x, y] of spots) {
+/** Ends of track that meet no other track, each with the point just before it. */
+function deadEnds({ track }: LoftPlan): Pt[][] {
+  return track.flatMap((line) => [[line[0], line[1]], [line[line.length - 1], line[line.length - 2]]])
+    .filter(([e, p]) => track.every((line) => line.every((q) => Math.hypot(q[0] - e[0], q[1] - e[1]) > 2.5 || line.includes(p))));
+}
+
+function lamps(k: Kit, glass: Kit, set: Setting) {
+  for (const [x, y] of set.lamps) {
     k.at(PLAN, at(x, y, 0, 17)).tube(1.1, 1.6, 44, 0x24483a, {}, 8);
     glass.at(PLAN, at(x, y, 0, 17)).add(new THREE.SphereGeometry(4, 10, 8), 0xffffff, { y: 46 });
   }
@@ -170,12 +172,13 @@ function lamps(k: Kit, glass: Kit) {
 const LEAVES = [0x4d7034, 0x5f8540, 0x7c913f, 0x3b6a42, 0x94874a], FIRS = [0x2f5a3c, 0x3a6844];
 
 /** Ben's 29 trees, kept off the track, buildings and roads, and under the slope of the roof. */
-function trees(group: THREE.Group) {
+function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
   const rand = random(7), done: [number, number, number][] = [], [a, b, c, d] = LOFT.gap, leafy: THREE.Matrix4[] = [], firs: THREE.Matrix4[] = [];
-  const track = [LOFT_PLAN.shared, LOFT_PLAN.roads[1], LOFT_PLAN.roads[2], ...LOFT_PLAN.sidings].flat();
-  const solid: Box[] = [...PLATFORMS, ...ROADS, [a, b, c, d], [1000, 1840, 1260, 1920], [1950, 640, 2120, 830],
-    ...BUILDINGS.map(([x, y, l, dep, , t]): Box => { const w = (t ? dep : l) / 2, h = (t ? l : dep) / 2; return [x - w, y - h, x + w, y + h]; }),
-    ...[[330, 1230], [745, 1590], [800, 1744], [620, 1678], [1330, 1590], [1690, 1560], [570, 330], [1880, 1290], [335, 1330]].map(([x, y]): Box => [x - 32, y - 32, x + 32, y + 32])];
+  const track = plan.track.flat(), around = (r: number) => ([x, y]: readonly [number, number, ...unknown[]]): Box => [x - r, y - r, x + r, y + r];
+  const solid: Box[] = [...set.platforms, ...set.roads, [a, b, c, d],
+    ...set.buildings.map(({ x, y, length, depth, turned }): Box => { const w = (turned ? depth : length) / 2, h = (turned ? length : depth) / 2; return [x - w, y - h, x + w, y + h]; }),
+    ...(set.mail ? [set.mail].map(([x, y]): Box => [x - 130, y - 40, x + 130, y + 40]) : []), ...(set.crossing ? [set.crossing].map(around(90)) : []),
+    ...[set.tower, set.crane, ...set.gauges, ...set.huts].map(around(32))];
   for (let i = 0; i < 9000 && done.length < 29; i++) {
     const n = done.length, h = (n < 5 ? 165 : n < 14 ? 135 : n < 22 ? 100 : 70) * (0.9 + rand() * 0.2), fir = n % 4 === 1, r = h * (fir ? 0.24 : 0.37), x = rand() * LOFT.width, y = rand() * LOFT.depth;
     if (x < r || y < r || x > LOFT.width - r || y > LOFT.depth - r || headroom(x < LOFT.width / 2 ? x - r * 0.7 : x + r * 0.7) < h + 25) continue;
@@ -196,34 +199,35 @@ function trees(group: THREE.Group) {
   });
 }
 
-/** Wagons that are not in the running train wait in the yard. */
-function yard(m: Materials) {
-  const parked = (["blidworth", "warrener", "bp", "ne", "clay", "stevenson", "pratts"] as WagonName[]).map((name) => ({ name, ...buildWagon(name, m) }));
-  const roads = LOFT_PLAN.sidings.map((s) => new Road(s)), group = new THREE.Group();
+/** Wagons that are not in a running train wait in the sidings. */
+function yard(m: Materials, set: Setting, plan: LoftPlan) {
+  const roads = plan.sidings.map((s) => new Road(s)), group = new THREE.Group();
+  const parked = set.parked.flatMap((names, siding) => names.map((name) => ({ name: name as WagonName, siding, ...buildWagon(name as WagonName, m) })));
   group.add(...parked.map((w) => w.group));
-  return { group, arrange(train: string) {
-    const away = wagonsIn(train), front = roads.map((r) => r.length - 2);
-    parked.forEach((w, i) => {
-      w.group.visible = !away.includes(w.name);
-      if (!w.group.visible) return;
-      const road = roads[i < 4 ? 0 : 1], end = front[i < 4 ? 0 : 1], [ax, az] = road.locate(end - w.length / 2 + w.reach), [bx, bz] = road.locate(end - w.length / 2 - w.reach);
-      w.group.position.set((ax + bx) / 2, RAIL_Y, (az + bz) / 2);
-      w.group.rotation.y = Math.atan2(-(az - bz), ax - bx);
-      front[i < 4 ? 0 : 1] -= w.length;
+  return { group, arrange(trains: string[]) {
+    const away = trains.flatMap(wagonsIn), ends = plan.sidings.map((s, i) => roads[i].length - (plan === LOFT_PLANS.a && i ? 28 : 2));
+    parked.forEach(({ name, siding, group: g, length, reach }) => {
+      g.visible = !away.includes(name);
+      if (!g.visible) return;
+      const middle = ends[siding] - length / 2, [ax, az] = roads[siding].locate(middle + reach), [bx, bz] = roads[siding].locate(middle - reach);
+      g.position.set((ax + bx) / 2, RAIL_Y, (az + bz) / 2);
+      g.rotation.y = Math.atan2(-(az - bz), ax - bx);
+      ends[siding] -= length;
     });
   } };
 }
 
-export function buildLoft(m: Materials) {
-  const group = new THREE.Group(), paint = new Kit().at(PLAN), glass = new Kit().at(PLAN);
+export function buildLoft(id: LoftPlanId, m: Materials) {
+  const plan = LOFT_PLANS[id], set = SETTINGS[id], group = new THREE.Group(), paint = new Kit().at(PLAN), glass = new Kit().at(PLAN);
   boards(paint);
-  buildings(paint, glass);
-  lineside(paint, glass);
-  lamps(paint, glass);
+  buildings(paint, glass, set);
+  lineside(paint, glass, set, plan);
+  lamps(paint, glass, set);
   paint.at();
-  layTrack([LOFT_PLAN.shared, LOFT_PLAN.roads[1], LOFT_PLAN.roads[2], ...LOFT_PLAN.sidings], RAIL_Y, paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
-  const [x, z] = toScene(LOFT_SIGNAL.x, LOFT_SIGNAL.y), signal = buildSignal(paint, m.paint, { x, z, turn: -QUARTER }), wagons = yard(m);
-  group.add(grass(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })), roof(), signal.group, wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
-  trees(group);
-  return { group, signal, arrange: wagons.arrange };
+  layTrack(plan.track, RAIL_Y, paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
+  const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }); });
+  const wagons = yard(m, set, plan);
+  group.add(grass(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })), roof(), ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
+  trees(group, set, plan);
+  return { group, signals, arrange: wagons.arrange };
 }

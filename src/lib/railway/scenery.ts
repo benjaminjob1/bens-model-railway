@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { Kit, graniteTexture, sweep, type Place } from "./kit";
 import { WATER_Y, creek, field, ground, groundColour, noise, onBoard, random, tunnelHill } from "./landscape";
-import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine, type Pt } from "./track";
+import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine } from "./track";
+import type { Pt } from "./network";
 import { wagon, type Materials } from "./trains";
 
 const BASE_Y = -6;
@@ -309,5 +310,5 @@ export function buildScenery(m: Materials) {
   group.add(signal.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
 
   plants(group, taken);
-  return { group, signal };
+  return { group, signals: [signal] };
 }

@@ -1,10 +1,18 @@
 import * as THREE from "three";
-import type { LayoutId, View } from "./layouts";
-import { Circuit, nextSpeed, scaleMph, type Platform, type Pt } from "./track";
+import { LAYOUTS, type LayoutId, type View } from "./layouts";
+import { Network, scaleMph, type Option, type Pt, type Run, type Waiting } from "./network";
 import type { Materials, Vehicle } from "./trains";
 import { createWorld, type World } from "./worlds";
 
-export interface Frame { mph: number; platform: Platform; waitingAtSignal: boolean; vehicles: Pt[] }
+export interface Frame {
+  trains: { mph: number; waiting: Waiting; vehicles: Pt[] }[];
+  points: Record<string, Option>;
+  zoom: number;
+}
+
+interface Train { kind: string; vehicles: Vehicle[]; run: Run; ahead: THREE.Vector3; headlight: THREE.SpotLight; puffGap: number }
+
+export const MAX_ZOOM = 6;
 
 const WHITE = new THREE.Color(0xffffff);
 
@@ -15,20 +23,17 @@ export class Railway {
   private readonly sun = new THREE.DirectionalLight(0xfff1d6, 3.1);
   private readonly sky = new THREE.HemisphereLight(0xdcecf4, 0x8a8a5c, 1.7);
   private readonly lamps: THREE.PointLight[] = [];
-  private readonly headlight = new THREE.SpotLight(0xffe3a8, 0, 90, 0.5, 0.7, 1.1);
   private readonly materials: Materials;
   private readonly world: World;
   private readonly puffs: { sprite: THREE.Sprite; age: number }[] = [];
-  private readonly circuit: Circuit;
+  private readonly network: Network;
   private readonly observer: ResizeObserver;
   private readonly watcher: IntersectionObserver;
-  private train: Vehicle[] = [];
-  private kind = "";
-  private front: number;
-  private speed = 0;
-  private puffGap = 0;
+  private trains: Train[] = [];
+  private night = false;
   private azimuth: number;
-  private drag: { id: number; x: number; from: number } | null = null;
+  private readonly fingers = new Map<number, { x: number; y: number }>();
+  private pinch: { gap: number; angle: number } | null = null;
   private touched = false;
   private last = 0;
   private visible = true;
@@ -36,12 +41,19 @@ export class Railway {
   private armAngle = 0;
   private readonly look = new THREE.Vector3(0, 6, 4);
 
-  throttle = 0;
-  signalClear = true;
-  view: View = "board";
+  /** How close the view is, where it is heading, and what it is centred on once closer than the whole board. */
+  private zoom = 1;
+  private zoomTo = 1;
+  private readonly centre = new THREE.Vector3();
+  private following = true;
+  private readonly rays = new THREE.Raycaster();
+  private viewing: View = "board";
+
+  /** The train being driven, which the cameras follow. */
+  driving = 0;
   calm = false;
 
-  constructor(layout: LayoutId, train: string, private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void) {
+  constructor(private readonly layout: LayoutId, trains: string[], private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "high-performance" });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -51,10 +63,10 @@ export class Railway {
       glass: new THREE.MeshStandardMaterial({ color: 0x2c3a42, roughness: 0.2, metalness: 0.2, emissive: 0xffc56a, emissiveIntensity: 0 }),
     };
     const world = this.world = createWorld(layout, this.materials);
-    this.circuit = new Circuit(world.plan);
-    this.front = world.start;
+    this.network = new Network(LAYOUTS[layout].plan);
+    this.centre.set(...world.board.look);
     this.azimuth = world.board.turn;
-    this.scene.add(world.group, this.sky, this.sun, this.sun.target, this.headlight, this.headlight.target);
+    this.scene.add(world.group, this.sky, this.sun, this.sun.target);
     this.scene.add(this.groundShadow());
 
     this.sun.position.set(-90, 150, 130);
@@ -71,17 +83,20 @@ export class Railway {
       this.scene.add(l);
     }
     const smoke = this.smokeTexture();
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 44; i++) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: smoke, transparent: true, opacity: 0, depthWrite: false }));
       this.scene.add(sprite);
       this.puffs.push({ sprite, age: 9 });
     }
-    this.setTrain(train);
+    this.setTrains(trains);
 
     canvas.addEventListener("pointerdown", this.onDown);
     canvas.addEventListener("pointermove", this.onMove);
     canvas.addEventListener("pointerup", this.onUp);
     canvas.addEventListener("pointercancel", this.onUp);
+    canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    canvas.addEventListener("touchstart", this.onTouch, { passive: false });
+    canvas.addEventListener("touchmove", this.onTouch, { passive: false });
     document.addEventListener("visibilitychange", this.wake);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(canvas);
@@ -91,19 +106,46 @@ export class Railway {
     this.wake();
   }
 
-  setPlatform(platform: Platform) { this.circuit.wanted = platform; }
+  setLever(id: string, option: Option) { this.network.wanted[id] = option; }
+  setSignal(clear: boolean) { this.network.signalClear = clear; }
+  setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
+  setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; } }
 
-  setTrain(kind: string) {
-    this.train.forEach((v) => {
-      this.scene.remove(v.group);
-      v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+  /** Puts these trains on the track. One train swapped for another carries on from the same place; two start again from the station. */
+  setTrains(kinds: string[]) {
+    const { network, world } = this, old = this.trains;
+    if (kinds.join() === old.map((t) => t.kind).join()) return;
+    old.forEach((t) => {
+      this.scene.remove(t.headlight, t.headlight.target);
+      t.headlight.dispose();
+      t.vehicles.forEach((v) => {
+        this.scene.remove(v.group);
+        v.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+      });
     });
-    this.kind = kind;
-    this.train = this.world.buildTrain(kind);
-    this.train.forEach((v) => this.scene.add(v.group));
+    const built = kinds.map((kind) => world.buildTrain(kind)), lengths = built.map((b) => b.reduce((n, v) => n + v.length, 0));
+    if (kinds.length === 1 && old.length === 1) network.resize(network.runs[0], lengths[0]);
+    else network.place(lengths);
+    world.arrange?.(kinds);
+    this.trains = built.map((vehicles, i) => {
+      const headlight = new THREE.SpotLight(0xffe3a8, 0, 90, 0.5, 0.7, 1.1), run = network.runs[i];
+      run.throttle = old[i]?.run.throttle ?? 0;
+      this.scene.add(headlight, headlight.target, ...vehicles.map((v) => v.group));
+      return { kind: kinds[i], vehicles, run, ahead: new THREE.Vector3(1, 0, 0), headlight, puffGap: 0 };
+    });
+    this.setNight(this.night);
   }
 
+  /** Moves in by this many times, or out for less than one. From the buttons, the view closes in on the train being driven. */
+  zoomBy(times: number) {
+    if (this.zoomTo === 1) this.following = true;
+    this.zoomTo = THREE.MathUtils.clamp(this.zoomTo * times, 1, this.viewing === "board" ? MAX_ZOOM : 3);
+    if (this.zoomTo < 1.02) this.zoomTo = 1;
+  }
+  resetZoom() { this.zoomTo = 1; }
+
   setNight(night: boolean) {
+    this.night = night;
     this.sun.color.set(night ? 0x8fb2e8 : 0xfff1d6);
     this.sun.intensity = night ? 1.35 : 3.1;
     this.sky.color.set(night ? 0x4a6a9a : 0xdcecf4);
@@ -111,7 +153,7 @@ export class Railway {
     this.sky.intensity = night ? 1.05 : 1.7;
     this.materials.glass.emissiveIntensity = night ? 1.5 : 0;
     this.lamps.forEach((l) => { l.intensity = night ? l.userData.power : 0; });
-    this.headlight.intensity = night ? this.world.headlight : 0;
+    this.trains.forEach((t) => { t.headlight.intensity = night ? this.world.headlight : 0; });
   }
 
   dispose() {
@@ -124,21 +166,80 @@ export class Railway {
     this.canvas.removeEventListener("pointermove", this.onMove);
     this.canvas.removeEventListener("pointerup", this.onUp);
     this.canvas.removeEventListener("pointercancel", this.onUp);
+    this.canvas.removeEventListener("wheel", this.onWheel);
+    this.canvas.removeEventListener("touchstart", this.onTouch);
+    this.canvas.removeEventListener("touchmove", this.onTouch);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     this.renderer.dispose();
   }
 
-  // Sideways drags turn the board; up and down is left to the page so it can still scroll.
+  // From far off, a sideways drag turns the board, and up and down is left to the page so it can still scroll.
+  // Closer in, a drag slides the view. Two fingers zoom and turn at any time.
   private readonly onDown = (e: PointerEvent) => {
-    this.drag = { id: e.pointerId, x: e.clientX, from: this.azimuth };
+    this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.pinch = this.spread();
     this.canvas.setPointerCapture(e.pointerId);
   };
   private readonly onMove = (e: PointerEvent) => {
-    if (this.drag?.id !== e.pointerId) return;
+    const from = this.fingers.get(e.pointerId);
+    if (!from) return;
+    const before = this.middle(), to = { x: e.clientX, y: e.clientY };
+    this.fingers.set(e.pointerId, to);
     this.touched = true;
-    this.azimuth = this.drag.from - ((e.clientX - this.drag.x) / this.canvas.clientWidth) * 3.2;
+    const board = this.viewing === "board", now = this.spread();
+    if (now && this.pinch) {
+      let turn = now.angle - this.pinch.angle;
+      if (Math.abs(turn) > Math.PI) turn -= Math.sign(turn) * Math.PI * 2;
+      if (board) this.azimuth += turn;
+      this.zoomAt(now.gap / this.pinch.gap, this.middle());
+      if (board && this.zoom > 1) this.slide(before, this.middle());
+      this.pinch = now;
+    } else if (board && this.zoom > 1 && !e.shiftKey) this.slide(from, to);
+    else this.azimuth -= ((to.x - from.x) / this.canvas.clientWidth) * 3.2;
   };
-  private readonly onUp = () => { this.drag = null; };
+  private readonly onUp = (e: PointerEvent) => { this.fingers.delete(e.pointerId); this.pinch = this.spread(); };
+  // A plain wheel scrolls the page. A trackpad pinch arrives as a wheel with Ctrl held.
+  private readonly onWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    this.touched = true;
+    this.zoomAt(Math.exp(-THREE.MathUtils.clamp(e.deltaY, -60, 60) * 0.008), { x: e.clientX, y: e.clientY });
+  };
+  /** Stops the page from scrolling or zooming itself while two fingers are on the railway. */
+  private readonly onTouch = (e: TouchEvent) => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); };
+
+  private spread() {
+    const [a, b] = [...this.fingers.values()];
+    return b ? { gap: Math.max(20, Math.hypot(b.x - a.x, b.y - a.y)), angle: Math.atan2(b.y - a.y, b.x - a.x) } : null;
+  }
+  private middle() {
+    const all = [...this.fingers.values()];
+    return { x: all.reduce((n, p) => n + p.x, 0) / all.length, y: all.reduce((n, p) => n + p.y, 0) / all.length };
+  }
+  /** The spot on the board under a point on the screen. */
+  private under({ x, y }: { x: number; y: number }) {
+    const r = this.canvas.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    this.rays.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, 1 - ((y - r.top) / r.height) * 2), this.camera);
+    return this.rays.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.world.railY), new THREE.Vector3());
+  }
+  private slide(from: { x: number; y: number }, to: { x: number; y: number }) {
+    const a = this.under(from), b = this.under(to);
+    if (!a || !b) return;
+    this.following = false;
+    this.centre.add(a.sub(b).clampLength(0, 60));
+    this.frameBoard();
+  }
+  /** Zooms while keeping whatever is under this point in place. */
+  private zoomAt(times: number, point: { x: number; y: number }) {
+    const old = this.zoom, spot = this.viewing === "board" && this.under(point);
+    this.zoomTo = this.zoom;
+    this.zoomBy(times);
+    this.zoom = this.zoomTo;
+    this.following = false;
+    if (spot) this.centre.copy(spot).lerp(this.look, old / this.zoom);
+    if (this.viewing === "board") this.frameBoard();
+  }
 
   private readonly wake = () => {
     cancelAnimationFrame(this.handle);
@@ -156,63 +257,83 @@ export class Railway {
 
   /** Move everything on by dt seconds. Public so a test can step the scene without waiting for frames. */
   advance(dt: number) {
-    const { circuit, world } = this, railY = world.railY, trainLength = this.train.reduce((n, v) => n + v.length, 0);
-    circuit.trySetPoints(this.front, trainLength);
-    const toSignal = world.plan.signalAt - 3 - circuit.wrap(this.front);
-    const held = !this.signalClear && toSignal > -0.5;
-    this.speed = nextSpeed(this.speed, this.throttle, dt, held ? toSignal : Infinity);
-    this.front = circuit.wrap(this.front + this.speed * dt);
+    const { network, world } = this, { railY } = world, { plan } = LAYOUTS[this.layout];
+    network.advance(dt);
+    const spots = this.trains.map((t) => {
+      const placed: Pt[] = [];
+      let behind = 0;
+      for (const v of t.vehicles) {
+        const middle = behind + v.length / 2, a = network.locate(t.run, middle - v.reach), b = network.locate(t.run, middle + v.reach);
+        v.group.position.set((a[0] + b[0]) / 2, railY, (a[1] + b[1]) / 2);
+        v.group.rotation.y = Math.atan2(-(a[1] - b[1]), a[0] - b[0]);
+        placed.push([v.group.position.x, v.group.position.z]);
+        behind += v.length;
+      }
+      const loco = t.vehicles[0].group;
+      t.ahead.set(1, 0, 0).applyQuaternion(loco.quaternion);
+      t.headlight.position.copy(loco.position).addScaledVector(t.ahead, t.vehicles[0].length / 2 + 0.6).setY(railY + 3);
+      t.headlight.target.position.copy(loco.position).addScaledVector(t.ahead, 60).setY(railY);
+      this.smoke(dt, t);
+      return placed;
+    });
+    this.fade(dt);
 
-    const vehicles: Pt[] = [];
-    let at = this.front;
-    for (const v of this.train) {
-      const middle = at - v.length / 2, a = circuit.locate(middle + v.reach), b = circuit.locate(middle - v.reach);
-      v.group.position.set((a[0] + b[0]) / 2, railY, (a[1] + b[1]) / 2);
-      v.group.rotation.y = Math.atan2(-(a[1] - b[1]), a[0] - b[0]);
-      vehicles.push([v.group.position.x, v.group.position.z]);
-      at -= v.length;
-    }
-    const loco = this.train[0].group, ahead = new THREE.Vector3(1, 0, 0).applyQuaternion(loco.quaternion);
-    this.headlight.position.copy(loco.position).addScaledVector(ahead, this.train[0].length / 2 + 0.6).setY(railY + 3);
-    this.headlight.target.position.copy(loco.position).addScaledVector(ahead, 60).setY(railY);
+    this.armAngle += ((network.signalClear ? 0.85 : 0) - this.armAngle) * Math.min(1, dt * 7);
+    plan.signals.forEach((_, i) => {
+      world.signals[i].arm.rotation.x = this.armAngle;
+      world.signals[i].lamp.emissive.set(network.signalClear ? 0x22e06a : 0xff2a12);
+    });
 
-    this.armAngle += ((this.signalClear ? 0.85 : 0) - this.armAngle) * Math.min(1, dt * 7);
-    world.signal.arm.rotation.x = this.armAngle;
-    world.signal.lamp.emissive.set(this.signalClear ? 0x22e06a : 0xff2a12);
-
-    this.smoke(dt, loco, ahead);
-    this.aim(dt, loco, ahead);
-    this.onFrame({ mph: scaleMph(this.speed), platform: circuit.platform, waitingAtSignal: held && this.throttle > 0 && this.speed < 0.2 && toSignal < 6, vehicles });
+    this.aim(dt);
+    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i] })), points: network.points, zoom: this.zoomTo });
   }
 
-  private aim(dt: number, loco: THREE.Object3D, ahead: THREE.Vector3) {
-    const cam = this.camera, portrait = cam.aspect < 0.95;
-    cam.fov = this.view === "cab" ? 58 : 27;
-    if (this.view === "cab") {
-      cam.position.copy(loco.position).addScaledVector(ahead, this.train[0].length / 2 + 0.8).setY(this.world.railY + 4.6);
+  private aim(dt: number) {
+    const cam = this.camera, train = this.trains[this.driving] ?? this.trains[0], loco = train.vehicles[0].group, { ahead } = train;
+    cam.fov = this.viewing === "cab" ? 58 : 27;
+    this.zoom += (this.zoomTo - this.zoom) * (this.calm ? 1 : 1 - Math.exp(-dt * 7));
+    if (Math.abs(this.zoomTo - this.zoom) < 0.005) this.zoom = this.zoomTo;
+    cam.zoom = this.viewing === "board" ? 1 : this.zoom;
+    if (this.viewing === "cab") {
+      cam.position.copy(loco.position).addScaledVector(ahead, train.vehicles[0].length / 2 + 0.8).setY(this.world.railY + 4.6);
       cam.lookAt(cam.position.clone().addScaledVector(ahead, 40).setY(this.world.railY + 2.6));
-    } else if (this.view === "lineside") {
-      this.world.watch(cam, this.look, loco.position, portrait, dt);
+    } else if (this.viewing === "lineside") {
+      this.world.watch(cam, this.look, loco.position, cam.aspect < 0.95, dt);
     } else {
-      const { board } = this.world, width = portrait ? board.portraitWidth : board.width, tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-      if (!this.touched && !this.calm) this.azimuth = board.turn + Math.sin(performance.now() / 14000) * 0.12;
-      const dist = Math.max(width / 2 / (tan * cam.aspect), board.height / 2 / tan) * 1.06 + board.back, tilt = portrait ? board.portraitTilt : board.tilt;
-      cam.position.set(Math.sin(this.azimuth) * Math.cos(tilt) * dist, Math.sin(tilt) * dist + 6, Math.cos(this.azimuth) * Math.cos(tilt) * dist);
-      this.look.set(...board.look);
-      cam.lookAt(this.look);
+      if (!this.touched && !this.calm && this.zoomTo === 1) this.azimuth = this.world.board.turn + Math.sin(performance.now() / 14000) * 0.12;
+      if (this.following && this.zoom > 1) this.centre.lerp(loco.position, 1 - Math.exp(-dt * 5));
+      this.frameBoard();
     }
     cam.updateProjectionMatrix();
   }
 
-  private smoke(dt: number, loco: THREE.Object3D, ahead: THREE.Vector3) {
-    const steaming = this.world.makesSmoke(this.kind, loco.position.x) && !this.calm && Math.abs(this.speed) > 1;
-    this.puffGap -= dt * (0.5 + Math.abs(this.speed) / 14);
-    if (steaming && this.puffGap <= 0) {
-      const puff = this.puffs.reduce((a, b) => (a.age > b.age ? a : b));
-      puff.age = 0;
-      puff.sprite.position.copy(loco.position).addScaledVector(ahead, 5).setY(this.world.railY + 6.2);
-      this.puffGap = 0.22;
-    }
+  /** Points the camera at the whole board or, closer in, at the chosen part of it. */
+  private frameBoard() {
+    const { board } = this.world, cam = this.camera, portrait = cam.aspect < 0.95;
+    const width = portrait ? board.portraitWidth : board.width, tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), tilt = portrait ? board.portraitTilt : board.tilt;
+    const dist = Math.max(width / 2 / (tan * cam.aspect), board.height / 2 / tan) * 1.06 + board.back, whole = new THREE.Vector3(...board.look);
+    const from = new THREE.Vector3(Math.sin(this.azimuth) * Math.cos(tilt) * dist, Math.sin(tilt) * dist + 6, Math.cos(this.azimuth) * Math.cos(tilt) * dist).sub(whole);
+    // The nearer the view is to the whole board, the less it may wander from the middle.
+    const free = 1 - 1 / this.zoom, clamp = THREE.MathUtils.clamp;
+    this.centre.set(clamp(this.centre.x, -board.reach[0], board.reach[0]), clamp(this.centre.y, whole.y, this.world.railY), clamp(this.centre.z, -board.reach[1], board.reach[1]));
+    const off = this.centre.clone().sub(whole), limit = free * 1.35;
+    this.look.copy(whole).add(new THREE.Vector3(clamp(off.x, -board.reach[0] * limit, board.reach[0] * limit), off.y * free, clamp(off.z, -board.reach[1] * limit, board.reach[1] * limit)));
+    if (!this.following) this.centre.set(this.look.x, this.centre.y, this.look.z);
+    cam.position.copy(this.look).addScaledVector(from, 1 / this.zoom);
+    cam.lookAt(this.look);
+  }
+
+  private smoke(dt: number, train: Train) {
+    const loco = train.vehicles[0].group, speed = Math.abs(train.run.speed);
+    train.puffGap -= dt * (0.5 + speed / 14);
+    if (this.calm || speed < 1 || train.puffGap > 0 || !this.world.makesSmoke(train.kind, loco.position.x)) return;
+    const puff = this.puffs.reduce((a, b) => (a.age > b.age ? a : b));
+    puff.age = 0;
+    puff.sprite.position.copy(loco.position).addScaledVector(train.ahead, 5).setY(this.world.railY + 6.2);
+    train.puffGap = 0.22;
+  }
+
+  private fade(dt: number) {
     for (const p of this.puffs) {
       p.age += dt;
       const life = Math.min(1, p.age / 2.4);

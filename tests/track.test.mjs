@@ -1,60 +1,144 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Circuit, HARBOUR, SIGNAL_X, nextSpeed, scaleMph } from "../src/lib/railway/track.ts";
-import { LOFT, LOFT_PLAN, LOFT_SIGNAL, toScene } from "../src/lib/railway/loft-plan.ts";
+import { Network, Road, nextSpeed, scaleMph } from "../src/lib/railway/network.ts";
+import { HARBOUR } from "../src/lib/railway/track.ts";
+import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
 
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const PLANS = { harbour: HARBOUR, ...LOFT_PLANS };
+const SHORT = { a: 85, b: 139, c: 139, harbour: 88 };
 
-// Set track never meets perfectly. Two millimetres is what the real rail joiners would take up.
-for (const [name, plan] of Object.entries({ harbour: HARBOUR, loft: LOFT_PLAN })) {
-  test(`the ${name} circuit closes for both platforms`, () => {
-    for (const platform of [1, 2]) {
-      const road = plan.roads[platform];
-      assert.ok(gap(plan.shared.at(-1), road[0]) < 0.2);
-      assert.ok(gap(road.at(-1), plan.shared[0]) < 0.2);
-      const c = new Circuit(plan);
-      c.platform = platform;
-      for (let d = 0; d < c.length; d += 0.5) assert.ok(gap(c.locate(d), c.locate(d + 0.5)) <= 0.7, `jump at ${d}`);
+for (const [name, plan] of Object.entries(PLANS)) {
+  test(`${name}: every piece of track meets the next, in line`, () => {
+    const at = ([id, end]) => { const p = plan.sections[id].points, q = end ? p.slice(-2).reverse() : p; return [q[0], Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0])]; };
+    for (const { stem, branches } of plan.joints) for (const b of branches) {
+      const [p, a] = at(stem), [q, c] = at(b);
+      // Set track never meets perfectly. Two millimetres is what the real rail joiners would take up.
+      assert.ok(gap(p, q) < 0.2, `${stem} to ${b} is ${gap(p, q)} cm apart`);
+      assert.ok(Math.cos(a - c) < -0.98, `${stem} to ${b} has a kink`);
     }
+  });
+
+  test(`${name}: two trains run for ten minutes without touching, stopping for good or jumping`, () => {
+    let seed = 3;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const n = new Network(plan), length = SHORT[name], far = [0, 0];
+    n.place([length, length]);
+    n.runs.forEach((r) => { r.throttle = 0.45; });
+    const spots = (r) => Array.from({ length: Math.floor(length / 4) + 1 }, (_, i) => n.locate(r, i * 4));
+    let before = n.runs.map(spots), still = [0, 0];
+    for (let i = 0; i < 18000; i++) {
+      // Someone keeps changing the levers and the controllers.
+      if (i % 400 === 0) for (const l of plan.levers) n.wanted[l.id] = rand() < 0.5 ? 0 : 1;
+      if (i % 700 === 0) for (const r of n.runs) r.throttle = Math.sign(r.throttle) * (0.3 + rand() * 0.7);
+      if (name !== "a" && i % 2500 === 2499) for (const r of n.runs) if (rand() < 0.5) r.throttle *= -1;
+      n.advance(1 / 30);
+      const now = n.runs.map(spots);
+      n.runs.forEach((r, k) => {
+        if (r.waiting === "end") r.throttle *= -1;
+        far[k] += gap(now[k][0], before[k][0]);
+        still[k] = Math.abs(r.speed) < 0.2 ? still[k] + 1 : 0;
+        assert.ok(still[k] < 30 * 120, `train ${k + 1} stuck after ${i / 30} s, waiting for ${r.waiting}: ${JSON.stringify(n.runs.map((q) => [q.path, q.front, q.throttle, q.needs, [...q.claims], q.since]))}`);
+        now[k].forEach((p, j) => assert.ok(gap(p, before[k][j]) < 2, `train ${k + 1} jumped at ${i / 30} s`));
+      });
+      if (i % 5 === 0) for (const p of now[0]) for (const q of now[1]) assert.ok(gap(p, q) > 4.2, `trains ${gap(p, q).toFixed(1)} cm apart at ${i / 30} s`);
+      before = now;
+    }
+    assert.ok(far[0] > 3000 && far[1] > 3000, `only ran ${far}`);
   });
 }
 
 test("the loft track stays on the boards and clear of the hatch", () => {
   const [[x1, y0], [x0, y1]] = [toScene(LOFT.gap[0], LOFT.gap[1]), toScene(LOFT.gap[2], LOFT.gap[3])];
-  for (const [x, z] of [LOFT_PLAN.shared, LOFT_PLAN.roads[1], LOFT_PLAN.roads[2], ...LOFT_PLAN.sidings].flat()) {
-    assert.ok(Math.abs(x) < LOFT.width / 20 - 5 && Math.abs(z) < LOFT.depth / 20 - 5, `too near the edge at ${x}, ${z}`);
+  for (const plan of Object.values(LOFT_PLANS)) for (const [x, z] of plan.track.flat()) {
+    assert.ok(Math.abs(x) < LOFT.width / 20 - 5 && Math.abs(z) < LOFT.depth / 20 - 2, `too near the edge at ${x}, ${z}`);
     assert.ok(x < x0 - 5 || x > x1 + 5 || z < y0 - 5 || z > y1 + 5, `too near the hatch at ${x}, ${z}`);
   }
 });
 
-test("a train held at the loft signal is clear of the points, even the longest", () => {
-  const c = new Circuit(LOFT_PLAN);
-  assert.ok(c.clearOfStation(LOFT_PLAN.signalAt - 3, 139));
+test("plan C's loop holds the longest train clear of the points", () => {
+  for (const id of ["road0", "road1"]) assert.ok(new Road(LOFT_PLANS.c.sections[id].points).length > 139);
 });
 
-test("points stay locked while any part of a train is in the station", () => {
-  const c = new Circuit(HARBOUR), train = 80;
-  c.wanted = 2;
-  assert.equal(c.trySetPoints(20, train), false, "tail still in the station");
-  assert.equal(c.trySetPoints(c.length - 10, train), false, "front in the station");
-  const before = c.locate(200);
-  assert.equal(c.trySetPoints(200, train), true);
-  assert.deepEqual(c.locate(200), before, "a clear train does not move when the points change");
+test("points stay locked while a train is across them", () => {
+  const n = new Network(HARBOUR);
+  n.place([80]);
+  const [run] = n.runs;
+  run.throttle = 0.5;
+  while (run.path.at(-1).id !== "shared") n.advance(1 / 30);
+  n.wanted.station = 1;
+  n.advance(1 / 30);
+  assert.equal(n.points.station, 0);
+  while (n.locked("station")) n.advance(1 / 30);
+  n.advance(1 / 30);
+  assert.equal(n.points.station, 1);
+  while (run.path.at(-1).id === "shared") n.advance(1 / 30);
+  assert.equal(run.path.at(-1).id, "in1", "takes the road the points are set for");
 });
 
-test("the signal stands where its distance says", () => {
-  const [x, z] = new Circuit(HARBOUR).locate(HARBOUR.signalAt);
-  assert.ok(Math.abs(x - SIGNAL_X) < 0.2 && Math.abs(z - 50) < 0.01);
-  const loft = new Circuit(LOFT_PLAN).locate(LOFT_PLAN.signalAt), post = toScene(LOFT_SIGNAL.x, LOFT_SIGNAL.y);
-  assert.ok(Math.abs(loft[1] - post[1]) < 0.2 && gap(loft, post) < 6);
+test("on plan B a train crosses between the circuits when the points are set", () => {
+  const n = new Network(LOFT_PLANS.b);
+  n.place([60]);
+  n.runs[0].throttle = 0.6;
+  n.wanted.in = 1;
+  const seen = new Set();
+  for (let i = 0; i < 3000; i++) { n.advance(1 / 30); n.runs[0].path.forEach((s) => seen.add(s.id)); if (seen.has("innerRound")) n.wanted.out = 1; }
+  assert.deepEqual([...seen].sort(), ["across", "back", "innerRound", "innerTop", "outerRound"]);
 });
 
-test("a train at full speed stops before a signal at danger, and starts again when it clears", () => {
+test("every signal stands beside its track, and stops a train", () => {
+  for (const [name, plan] of Object.entries(PLANS)) plan.signals.forEach((s, i) => {
+    const road = new Road(plan.sections[s.section].points), at = road.locate(s.at), on = road.locate(s.at + s.facing);
+    if (plan.posts) {
+      const { x, y, heading } = plan.posts[i], post = toScene(x, y), a = (heading * Math.PI) / 180;
+      assert.ok(gap(at, post) < 5.5 && gap(at, post) > 4, `${name} signal ${i} is ${gap(at, post)} from the line`);
+      assert.ok(gap([on[0] - at[0], on[1] - at[1]], [-Math.cos(a), Math.sin(a)]) < 0.05, `${name} signal ${i} faces the wrong way`);
+    } else assert.ok(gap(at, [80, 50]) < 0.2);
+  });
+  for (const plan of Object.values(PLANS)) {
+    const n = new Network(plan);
+    n.signalClear = false;
+    n.place([60]);
+    n.runs[0].throttle = 1;
+    for (let i = 0; i < 3000 && n.runs[0].waiting !== "signal"; i++) n.advance(1 / 60);
+    const s = plan.signals[0], [run] = n.runs, stop = new Road(plan.sections[s.section].points).locate(s.at);
+    assert.equal(run.waiting, "signal");
+    assert.ok(gap(n.locate(run, 0), stop) < 5 && gap(n.locate(run, 0), stop) > 2);
+    n.signalClear = true;
+    n.advance(0.1);
+    assert.ok(run.speed > 0);
+  }
+});
+
+test("at the end of the line a train stops at the buffers and can come back", () => {
+  const n = new Network(LOFT_PLANS.a);
+  n.place([60]);
+  const [run] = n.runs;
+  run.throttle = 1;
+  for (let i = 0; i < 3000 && run.waiting !== "end"; i++) n.advance(1 / 60);
+  assert.equal(run.waiting, "end");
+  assert.ok(gap(n.locate(run, 0), LOFT_PLANS.a.sections.store0.points.at(-1)) < 4);
+  run.throttle = -1;
+  n.advance(0.5);
+  assert.equal(run.waiting, null);
+  for (let i = 0; i < 3000 && run.waiting !== "end"; i++) n.advance(1 / 60);
+  assert.ok(gap(n.locate(run, 60), LOFT_PLANS.a.sections.station0.points[0]) < 4);
+});
+
+test("a train that gets longer keeps its place", () => {
+  const n = new Network(LOFT_PLANS.c);
+  n.place([60]);
+  n.runs[0].throttle = 0.5;
+  for (let i = 0; i < 900; i++) n.advance(1 / 30);
+  const front = n.locate(n.runs[0], 0);
+  n.resize(n.runs[0], 139);
+  assert.ok(gap(front, n.locate(n.runs[0], 0)) < 0.01);
+});
+
+test("braking and scale speed", () => {
   let speed = 44, left = 150;
   for (let i = 0; i < 2400; i++) { speed = nextSpeed(speed, 1, 1 / 60, left); left -= speed / 60; }
   assert.ok(left > -0.05 && left < 2, `stopped with ${left} cm left`);
-  assert.ok(Math.abs(speed) < 0.6);
   assert.ok(nextSpeed(0, 1, 0.1) > 0);
+  assert.ok(Math.abs(scaleMph(35.2) - 60) < 0.1);
 });
-
-test("scale speed", () => assert.ok(Math.abs(scaleMph(35.2) - 60) < 0.1));

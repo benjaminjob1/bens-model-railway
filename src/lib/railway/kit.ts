@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Pt } from "./track";
+import type { Pt } from "./network";
 
 export interface Place { x?: number; y?: number; z?: number; turn?: number; tilt?: number; roll?: number; scale?: number | [number, number, number] }
 

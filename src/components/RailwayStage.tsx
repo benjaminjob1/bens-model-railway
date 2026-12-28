@@ -2,22 +2,35 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Frame, Railway } from "@/lib/railway/engine";
-import { LAYOUTS, type LayoutId, type View } from "@/lib/railway/layouts";
-import type { Platform, Pt } from "@/lib/railway/track";
+import { LAYOUTS, canPair, type LayoutId, type TrainChoice, type View } from "@/lib/railway/layouts";
+import type { Option, Pt, Waiting } from "@/lib/railway/network";
 import { usePreference, writePreference } from "@/lib/preferences";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
 
 const SOUND_KEY = "railway-sound";
+const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
 const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === points.length - 1).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
+const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
 export default function RailwayStage() {
-  const [layout, setLayout] = useState<LayoutId>("loft");
-  // A new layout starts from a fresh stage, with everything back at its beginning.
-  return <Stage key={layout} layout={layout} onSwap={() => setLayout(layout === "loft" ? "harbour" : "loft")} />;
+  const [layout, setLayout] = useState<LayoutId>("c");
+  return (
+    <>
+      <div className="hero-text wrap">
+        <h1>{LAYOUTS[layout].title}</h1>
+        <p>A 00 gauge layout inspired by Cornwall and Devon. Take the controls here while the real one gets built.</p>
+      </div>
+      <fieldset className="switch plans"><legend className="sr">Layout</legend>
+        {CHOICES.map((id) => <label key={id}><input type="radio" name="layout" checked={layout === id} onChange={() => setLayout(id)} /><span>{LAYOUTS[id].name}</span></label>)}
+      </fieldset>
+      {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
+      <Stage key={layout} layout={layout} />
+    </>
+  );
 }
 
-function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
-  const { plan, trains, views, describe, diagram } = LAYOUTS[layout];
+function Stage({ layout }: { layout: LayoutId }) {
+  const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
   const marks = useRef<SVGGElement>(null);
@@ -25,36 +38,41 @@ function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
   const engineSound = useRef<HTMLAudioElement | null>(null);
   const whistle = useRef<HTMLAudioElement | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
-  const [throttle, setThrottle] = useState(45);
+  const [running, setRunning] = useState([trains[0].id]);
+  const [throttles, setThrottles] = useState([45, 45]);
+  const [driving, setDriving] = useState(0);
   const [clear, setClear] = useState(true);
-  const [wanted, setWanted] = useState<Platform>(1);
-  const [live, setLive] = useState<{ platform: Platform; waiting: boolean }>({ platform: 1, waiting: false });
+  const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
+  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; zoom: number }>({ points: levers, waiting: [], zoom: 1 });
   const [view, setView] = useState<View>("board");
-  const [train, setTrain] = useState(trains[0][0]);
   const night = useNight(), calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
+  const current = useRef(0);
 
-  // Visitors who ask for less motion get a parked train until they open the controller themselves.
+  // Visitors who ask for less motion get parked trains until they open the controller themselves.
   const [moved, setMoved] = useState(false);
-  const power = calm && !moved ? 0 : throttle;
+  const parked = calm && !moved, power = parked ? 0 : throttles[driving];
 
   useEffect(() => {
     let gone = false;
     const onFrame = (f: Frame) => {
-      const dots = marks.current?.children;
-      for (let i = 0; i < (dots?.length ?? 0); i++) {
-        // Shorter trains leave spare dots, which wait out of sight.
-        const [x, z] = f.vehicles[i] ?? [999, 999];
-        dots![i].setAttribute("transform", `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
-      }
-      const mph = `${Math.round(f.mph)} mph`;
+      f.trains.forEach(({ vehicles }, n) => {
+        const dots = marks.current?.children[n]?.children;
+        for (let i = 0; i < (dots?.length ?? 0); i++) {
+          // Shorter trains leave spare dots, which wait out of sight.
+          const [x, z] = vehicles[i] ?? [999, 999];
+          dots![i].setAttribute("transform", `translate(${x.toFixed(1)} ${z.toFixed(1)})`);
+        }
+      });
+      const mph = `${Math.round(f.trains[current.current]?.mph ?? 0)} mph`;
       if (speedText.current && speedText.current.textContent !== mph) speedText.current.textContent = mph;
-      if (engineSound.current) engineSound.current.volume = Math.min(0.35, f.mph / 160);
-      setLive((old) => (old.platform === f.platform && old.waiting === f.waitingAtSignal ? old : { platform: f.platform, waiting: f.waitingAtSignal }));
+      if (engineSound.current) engineSound.current.volume = Math.min(0.35, Math.max(...f.trains.map((t) => t.mph)) / 160);
+      const waiting = f.trains.map((t) => t.waiting);
+      setLive((old) => (JSON.stringify([old.points, old.waiting, old.zoom]) === JSON.stringify([f.points, waiting, f.zoom]) ? old : { points: { ...f.points }, waiting, zoom: f.zoom }));
     };
     import("@/lib/railway/engine").then(({ Railway }) => {
       if (gone || !canvas.current) return;
-      railway.current = new Railway(layout, LAYOUTS[layout].trains[0][0], canvas.current, onFrame);
+      railway.current = new Railway(layout, [LAYOUTS[layout].trains[0].id], canvas.current, onFrame);
       setStatus("ready");
     }).catch(() => { if (!gone) setStatus("failed"); });
     return () => { gone = true; railway.current?.dispose(); railway.current = null; };
@@ -63,14 +81,24 @@ function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
   useEffect(() => {
     const r = railway.current;
     if (!r || status !== "ready") return;
-    r.throttle = power / 100;
-    r.signalClear = clear;
-    r.view = view;
+    current.current = driving;
+    r.setTrains(running);
+    running.forEach((_, i) => r.setThrottle(i, parked ? 0 : throttles[i] / 100));
+    r.driving = driving;
+    r.setSignal(clear);
+    for (const id in levers) r.setLever(id, levers[id]);
+    r.setView(view);
     r.calm = calm;
-    r.setPlatform(wanted);
-  }, [status, power, clear, view, calm, wanted]);
+  }, [status, running, throttles, parked, driving, clear, levers, view, calm]);
   useEffect(() => { if (status === "ready") railway.current?.setNight(night); }, [status, night]);
-  useEffect(() => { if (status === "ready") railway.current?.setTrain(train); }, [status, train]);
+
+  // At the end of the line a train rests, then comes back the way it went.
+  const ended = live.waiting.map((w) => w === "end").join();
+  useEffect(() => {
+    if (!ended.includes("true")) return;
+    const t = setTimeout(() => setThrottles((old) => old.map((v, i) => (ended.split(",")[i] === "true" ? Math.max(-60, -v) : v))), 2500);
+    return () => clearTimeout(t);
+  }, [ended]);
 
   useEffect(() => {
     if (!sound || status !== "ready") return;
@@ -91,15 +119,32 @@ function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
     whistle.current.currentTime = 0;
     whistle.current.play().catch(() => {});
   };
-  const drive = (value: number) => { setMoved(true); setThrottle(Math.abs(value) < 6 ? 0 : value); };
+  const drive = (value: number) => { setMoved(true); setThrottles((old) => old.map((v, i) => (i === driving ? (Math.abs(value) < 6 ? 0 : value) : v))); };
 
-  const message = live.waiting ? "Held at the signal" : wanted !== live.platform ? "Points locked until the train is clear" : power === 0 ? "Stopped" : power < 0 ? "Running in reverse" : "Line clear";
+  const choice = (id: string) => trains.find((t) => t.id === id)!;
+  const swap = (which: number, id: string) => setRunning((old) => old.map((v, i) => (i === which ? id : v)));
+  const setCount = (two: boolean) => {
+    setDriving(0);
+    if (!two) return setRunning([running[0]]);
+    // Keep the first train if anything can run with it.
+    const partner = (t: TrainChoice) => trains.find((o) => canPair(layout, t, o)), first = [choice(running[0]), ...trains].find(partner)!;
+    setRunning([first.id, partner(first)!.id]);
+  };
+
+  const waiting = live.waiting[driving], locked = plan.levers.some(({ id }) => levers[id] !== live.points[id]);
+  const message = waiting ? WAITING[waiting] : locked ? "Points locked until the train is clear" : power === 0 ? "Stopped" : power < 0 ? "Running in reverse" : "Line clear";
+  const sections = Object.entries(plan.sections).map(([id, { points, when }]) => ({ id, path: draw(points), set: !when || live.points[when[0]] === when[1] })).sort((a, b) => Number(a.set) - Number(b.set));
 
   return (
     <section className="stage" aria-label="Drive the railway">
       <div className="stage-view">
-        <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} />
+        <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
+        <div className="zoom" role="group" aria-label="Zoom">
+          <button type="button" aria-label="Zoom in" onClick={() => railway.current?.zoomBy(1.6)}>+</button>
+          <button type="button" aria-label="Zoom out" disabled={live.zoom <= 1} onClick={() => railway.current?.zoomBy(1 / 1.6)}>−</button>
+          {live.zoom > 1 && <button type="button" onClick={() => railway.current?.resetZoom()}>Reset</button>}
+        </div>
         <fieldset className="switch views"><legend className="sr">Camera</legend>
           {views.map(([id, label]) => <label key={id}><input type="radio" name="view" checked={view === id} onChange={() => setView(id)} /><span>{label}</span></label>)}
         </fieldset>
@@ -110,19 +155,25 @@ function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
           {diagram.extra.map(([name, path]) => <path key={name} className={`d-${name}`} d={path} />)}
           <g className="d-line">
             {plan.sidings.map((s, i) => <path key={i} d={draw(s)} data-set="false" />)}
-            <path d={draw(plan.roads[live.platform === 1 ? 2 : 1])} data-set="false" />
-            <path d={draw(plan.roads[live.platform])} />
-            <path d={draw(plan.shared)} />
+            {sections.map(({ id, path, set }) => <path key={id} d={path} data-set={set} />)}
           </g>
-          <circle className="d-signal" cx={diagram.signal[0]} cy={diagram.signal[1]} r="4.5" data-clear={clear} />
+          {diagram.signals.map(([x, y]) => <circle key={x} className="d-signal" cx={x} cy={y} r="4.5" data-clear={clear} />)}
           {diagram.labels.map(([text, x, y]) => <text key={text} x={x} y={y}>{text}</text>)}
-          <g ref={marks} className="d-train">{Array.from({ length: 12 }, (_, i) => <circle key={i} r={(i ? 4.5 : 7) * diagram.scale} />)}</g>
+          <g ref={marks}>{running.map((_, n) => <g key={n} className="d-train" data-driving={n === driving}>{Array.from({ length: 12 }, (_, i) => <circle key={i} cx="999" r={(i ? 4.5 : 7) * diagram.scale} />)}</g>)}</g>
         </svg>
 
         <div className="box-drive">
-          <label className="box-train"><span>Train</span>
-            <select value={train} onChange={(e) => setTrain(e.target.value)}>{trains.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-          </label>
+          <fieldset className="switch count"><legend className="sr">How many trains</legend>
+            {["One train", "Two trains"].map((label, i) => <label key={label}><input type="radio" name="count" checked={running.length === i + 1} onChange={() => setCount(i === 1)} /><span>{label}</span></label>)}
+          </fieldset>
+          {running.map((id, n) => (
+            <div key={n} className="box-train">
+              {running.length > 1 && <label><input type="radio" name="driving" checked={driving === n} onChange={() => setDriving(n)} aria-label={`Drive train ${n + 1}`} /><span>{driving === n ? "Driving" : "Drive"}</span></label>}
+              <select aria-label={running.length > 1 ? `Train ${n + 1}` : "Train"} value={id} onChange={(e) => swap(n, e.target.value)}>
+                {trains.map((t) => <option key={t.id} value={t.id} disabled={running.length > 1 && !canPair(layout, t, choice(running[1 - n]))}>{t.name}</option>)}
+              </select>
+            </div>
+          ))}
           <div className="box-read"><output ref={speedText}>0 mph</output><span role="status">{message}</span></div>
           <input className="regulator" type="range" min={-60} max={100} step={1} value={power} style={{ "--at": `${((power + 60) / 160) * 100}%` } as React.CSSProperties}
             aria-label="Controller" aria-valuetext={power === 0 ? "Stop" : `${Math.abs(power)}% ${power < 0 ? "reverse" : "forward"}`}
@@ -130,21 +181,16 @@ function Stage({ layout, onSwap }: { layout: LayoutId; onSwap: () => void }) {
           <div className="box-scale" aria-hidden="true"><span>Reverse</span><span>Stop</span><span>Forward</span></div>
         </div>
 
-        <div className="box-levers">
-          <button type="button" onClick={() => setClear(!clear)} aria-pressed={!clear}><b>Signal</b><span data-tone={clear ? "clear" : "danger"}>{clear ? "Clear" : "Danger"}</span></button>
-          <button type="button" onClick={() => setWanted(wanted === 1 ? 2 : 1)}><b>Points</b><span>Platform {wanted}</span></button>
+        <div className="box-levers" data-many={plan.levers.length > 1}>
+          <button type="button" onClick={() => setClear(!clear)} aria-pressed={!clear}><b>{plan.signals.length > 1 ? "Signals" : "Signal"}</b><span data-tone={clear ? "clear" : "danger"}>{clear ? "Clear" : "Danger"}</span></button>
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
+          {plan.levers.map(({ id, name, options }) => <button key={id} type="button" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
           <button type="button" className="whistle" onClick={blow}>Whistle</button>
           <button type="button" className="stop" onClick={() => drive(power === 0 ? 45 : 0)}>{power === 0 ? "Start" : "Stop"}</button>
         </div>
       </div>
 
-      <div className="stage-note">
-        <p>{layout === "loft"
-          ? "Ben's loft at true size, with track plan C and Ben's own trains. White shapes mark space for platforms and buildings still to come."
-          : "An imagined layout, made up for this site. It is not a plan for the real one."}</p>
-        <button type="button" onClick={onSwap}>{layout === "loft" ? "Try the imagined harbour layout" : "Back to the loft"}</button>
-      </div>
+      <p className="stage-note">{about}</p>
     </section>
   );
 }

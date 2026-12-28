@@ -1,6 +1,6 @@
 // Lines shown on the Real Railways page. Dates checked in December 2026 against the pages in `source`.
 
-export interface Stop { name: string; at: [lat: number, lon: number]; closed?: boolean; label?: "n" | "s" | "e" | "w" }
+export interface Stop { name: string; at: [lat: number, lon: number]; closed?: boolean; label?: "n" | "s" | "e" | "w" | "bay" }
 export interface Line {
   id: string;
   name: string;
@@ -31,9 +31,9 @@ export const LINES: Line[] = [
     stops: [
       { name: "Plymouth", at: plymouth, label: "e" }, { name: "Saltash", at: [50.407, -4.209] }, { name: "St Germans", at: [50.394, -4.308] },
       { name: "Menheniot", at: [50.426, -4.409] }, { name: "Liskeard", at: [50.447, -4.4675], label: "n" }, { name: "Bodmin Parkway", at: [50.4458, -4.6629] },
-      { name: "Lostwithiel", at: [50.407, -4.6658] }, { name: "Par", at: [50.355, -4.7045], label: "e" }, { name: "St Austell", at: [50.3395, -4.7895], label: "s" },
+      { name: "Lostwithiel", at: [50.407, -4.6658] }, { name: "Par", at: [50.355, -4.7045], label: "e" }, { name: "St Austell", at: [50.3395, -4.7895], label: "bay" },
       { name: "Truro", at: [50.2638, -5.0648], label: "e" }, { name: "Redruth", at: [50.233, -5.226] }, { name: "Camborne", at: [50.2105, -5.2975] },
-      { name: "Hayle", at: [50.1855, -5.42] }, { name: "St Erth", at: [50.1705, -5.444] }, { name: "Penzance", at: [50.1215, -5.5325], label: "s" },
+      { name: "Hayle", at: [50.1855, -5.42] }, { name: "St Erth", at: [50.1705, -5.444] }, { name: "Penzance", at: [50.1215, -5.5325], label: "bay" },
     ],
     source: wiki("Cornish_Main_Line"),
   },

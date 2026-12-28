@@ -1,41 +1,42 @@
 import * as THREE from "three";
-import { LAYOUTS, type LayoutId } from "./layouts";
-import { LOFT, LOFT_PLAN } from "./loft-plan";
+import type { LayoutId } from "./layouts";
+import { LOFT, type LoftPlanId } from "./loft-plan";
+import { SETTINGS } from "./loft-sets";
 import { RAIL_Y, buildLoft } from "./loft";
 import { buildLoftTrain } from "./loft-trains";
 import { buildScenery, type Signal } from "./scenery";
-import { TRACK_Y, type Plan } from "./track";
+import { TRACK_Y } from "./track";
 import { buildHarbourTrain, type Materials, type Vehicle } from "./trains";
 
 /** Everything the engine needs to run a train on one of the layouts. */
 export interface World {
-  plan: Plan;
   group: THREE.Group;
-  signal: Signal;
+  /** In the same order as the plan's signals. */
+  signals: Signal[];
   railY: number;
-  /** Where the front of the train starts, as a distance round the circuit. */
-  start: number;
   lamps: [x: number, y: number, z: number, power: number][];
   /** Strength at night. The loft has walls close by for it to dazzle. */
   headlight: number;
   ground: { y: number; width: number; depth: number };
-  board: { turn: number; width: number; portraitWidth: number; height: number; back: number; tilt: number; portraitTilt: number; look: [number, number, number] };
+  board: { turn: number; width: number; portraitWidth: number; height: number; back: number; tilt: number; portraitTilt: number; look: [number, number, number]; /** How far from the middle a close-up may look. */ reach: [x: number, z: number] };
   buildTrain(id: string): Vehicle[];
+  /** Parks whatever these trains are not using. */
+  arrange?(trains: string[]): void;
   makesSmoke(id: string, x: number): boolean;
   /** Aims the trackside camera. */
   watch(camera: THREE.PerspectiveCamera, look: THREE.Vector3, loco: THREE.Vector3, portrait: boolean, dt: number): void;
 }
 
-function loft(m: Materials): World {
-  const { group, signal, arrange } = buildLoft(m), length = (505 * Math.PI * 1.5 + 838 + 671) / 10;
+function loft(id: LoftPlanId, m: Materials): World {
+  const { group, signals, arrange } = buildLoft(id, m);
   return {
-    plan: LOFT_PLAN, group, signal, railY: RAIL_Y, start: length + 84,
-    lamps: [[0, 12, -82, 230], [-60, 14, -10, 200], [66, 14, 4, 170], [0, 14, 70, 230]],
+    group, signals, arrange, railY: RAIL_Y,
+    lamps: SETTINGS[id].glow,
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },
-    board: { turn: 0.24, width: 250, portraitWidth: 214, height: 148, back: 32, tilt: 0.66, portraitTilt: 0.86, look: [0, -6, 6] },
-    buildTrain(id) { arrange(id); return buildLoftTrain(id, m); },
-    makesSmoke: (id) => id !== "intercity",
+    board: { turn: 0.24, width: 250, portraitWidth: 214, height: 148, back: 32, tilt: 0.66, portraitTilt: 0.86, look: [0, -6, 6], reach: [LOFT.width / 20, LOFT.depth / 20] },
+    buildTrain: (train) => buildLoftTrain(train, m),
+    makesSmoke: (train) => train !== "intercity",
     watch(camera, look, loco, portrait, dt) {
       // Standing in the hatch, turning to follow the train.
       camera.fov = portrait ? 62 : 46;
@@ -47,13 +48,13 @@ function loft(m: Materials): World {
 }
 
 function harbour(m: Materials): World {
-  const { group, signal } = buildScenery(m);
+  const { group, signals } = buildScenery(m);
   return {
-    plan: LAYOUTS.harbour.plan, group, signal, railY: TRACK_Y, start: 14 + Math.PI * 50 + 62,
+    group, signals, railY: TRACK_Y,
     lamps: [[-14, 23, -53, 260], [26, 23, -45, 200], [-18, 19, 15, 260], [60, 19, 16, 240]],
     headlight: 420,
     ground: { y: -9, width: 430, depth: 220 },
-    board: { turn: 0.42, width: 318, portraitWidth: 244, height: 128, back: 34, tilt: 0.44, portraitTilt: 0.76, look: [0, 5, 10] },
+    board: { turn: 0.42, width: 318, portraitWidth: 244, height: 128, back: 34, tilt: 0.44, portraitTilt: 0.76, look: [0, 5, 10], reach: [148, 66] },
     buildTrain: (id) => buildHarbourTrain(id, m),
     makesSmoke: (id, x) => id === "steam" && x > -90,
     watch(camera, look, loco, portrait, dt) {
@@ -65,4 +66,4 @@ function harbour(m: Materials): World {
   };
 }
 
-export const createWorld = (id: LayoutId, m: Materials): World => (id === "loft" ? loft(m) : harbour(m));
+export const createWorld = (id: LayoutId, m: Materials): World => (id === "harbour" ? harbour(m) : loft(id, m));

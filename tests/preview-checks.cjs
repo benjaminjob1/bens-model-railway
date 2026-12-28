@@ -46,18 +46,59 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByText('In the cab').click();
       assert.equal(await page.getByRole('radio', { name: 'In the cab' }).isChecked(), true);
     }),
-    await check('Every train can be picked, and the harbour layout opens and closes', async page => {
+    await check('Every train can be picked, on every layout, and the heading follows', async page => {
       await ready(page);
       const train = page.getByRole('combobox', { name: 'Train' });
       const names = await train.locator('option').allInnerTexts();
       assert.equal(names.length, 7);
       for (const label of names) { await train.selectOption({ label }); await page.waitForTimeout(150); }
-      await page.getByRole('button', { name: 'Try the imagined harbour layout' }).click();
+      for (const [name, heading, count] of [['Plan A', 'Drive the loft railway', 7], ['Plan B', 'Drive the loft railway', 7], ['Harbour', 'Drive the harbour railway', 2], ['Plan C', 'Drive the loft railway', 7]]) {
+        await page.getByText(name, { exact: true }).click();
+        await ready(page);
+        assert.equal(await page.locator('h1').innerText(), heading);
+        assert.equal(await train.locator('option').count(), count);
+      }
+    }),
+    await check('Two trains each have their own controller, and never share a wagon', async page => {
       await ready(page);
-      assert.equal(await train.locator('option').count(), 2);
-      await page.getByRole('button', { name: 'Back to the loft' }).click();
+      await page.getByText('Two trains', { exact: true }).click();
+      const controller = page.getByRole('slider', { name: 'Controller' });
+      await controller.fill('80');
+      await page.getByRole('radio', { name: 'Drive train 2' }).check();
+      assert.equal(await controller.inputValue(), '45');
+      await controller.fill('0');
+      await page.waitForFunction(() => parseFloat(document.querySelector('output').textContent) === 0, null, { timeout: 20000 });
+      await page.getByRole('radio', { name: 'Drive train 1' }).check();
+      assert.equal(await controller.inputValue(), '80');
+      await page.getByRole('combobox', { name: 'Train 1' }).selectOption('goods');
+      const barred = await page.getByRole('combobox', { name: 'Train 2' }).locator('option:disabled').evaluateAll(all => all.map(o => o.value));
+      assert.deepEqual(barred.sort(), ['goods', 'j52', 'pug']);
+      await page.getByText('One train', { exact: true }).click();
+      assert.equal(await page.getByRole('combobox', { name: 'Train' }).count(), 1);
+    }),
+    await check('On plan A a train comes back from the end of the line', async page => {
       await ready(page);
-      assert.equal(await train.inputValue(), 'pullman');
+      await page.getByText('Plan A', { exact: true }).click();
+      await ready(page);
+      await page.getByRole('slider', { name: 'Controller' }).fill('-60');
+      await page.waitForFunction(() => Number(document.querySelector('.regulator').value) === 60, null, { timeout: 20000 });
+    }),
+    await check('Zoom works from the buttons and by pinching, without moving the page', async page => {
+      await ready(page);
+      const out = page.getByRole('button', { name: 'Zoom out' }), reset = page.getByRole('button', { name: 'Reset' });
+      assert.equal(await out.isDisabled(), true);
+      await page.getByRole('button', { name: 'Zoom in' }).click();
+      await reset.click();
+      await page.waitForFunction(() => document.querySelector('canvas').dataset.close === 'false');
+      const box = await page.locator('.stage canvas').boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+      const cdp = await page.context().newCDPSession(page), scroll = await page.evaluate(() => scrollY);
+      const touch = (type, gap) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: gap ? [{ x: x - gap, y: y - gap / 2, id: 1 }, { x: x + gap, y: y + gap / 2, id: 2 }] : [] });
+      await touch('touchStart', 25);
+      for (let gap = 30; gap <= 90; gap += 10) await touch('touchMove', gap);
+      await touch('touchEnd', 0);
+      await page.waitForFunction(() => document.querySelector('canvas').dataset.close === 'true');
+      assert.equal(await page.evaluate(() => scrollY), scroll);
+      assert.equal(await page.evaluate(() => visualViewport.scale), 1);
     }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);

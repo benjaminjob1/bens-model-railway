@@ -5,7 +5,7 @@ import SiteHeader from "@/components/SiteHeader";
 import SouthWestMap from "@/components/SouthWestMap";
 
 const JOURNAL = [
-  ["December 2026", "Into the loft", "The railway now has a home: the boards round the loft hatch. The space, the track and the trains have been measured up, and three track plans drawn to fit. The one at the top of this page is plan C."],
+  ["December 2026", "Into the loft", "The railway now has a home: the boards round the hatch in Mum's loft. The space, the track and the trains have been measured up, and three track plans drawn to fit. All three can be driven at the top of this page."],
   ["April 2026", "Project kicks off", "The decision has been made: a brand new 00 gauge model railway at Mum's house. The plan is to blend real railway locations with fictional adaptations, all skewed to fit the available baseboard."],
   ["April 2026", "Planning the layout", "After measuring up the available space, the baseboard dimensions are set. A peninsula and fold-under layout gives the most room for scenery while keeping it practical. The track plan is taking shape as an oval main line with a station, a fiddle yard and working sidings."],
   ["April 2026", "Structures and scenery", "3D models of structures are well underway in Fusion 360. The resin printer will make miniature people, starting with family members, then the passengers, the village and the landscape around the railway."],
@@ -23,7 +23,7 @@ const BENCH = [
   ["Swiftly S/B", "Track layouts, scenery and operations are planned here."],
   ["Resin printer", "Makes the people. Family first."],
   ["Track", "Mostly Hornby set track that is already here, with Peco Streamline code 100 where a spot needs it."],
-  ["Baseboard", "A ring of boards on timber legs, already built round the loft hatch."],
+  ["Baseboard", "A ring of boards on timber legs, already built round the hatch in Mum's loft."],
   ["Control", "DCC, with a computer interface."],
 ];
 
@@ -33,10 +33,6 @@ export default function Home() {
       <SiteHeader />
       <main>
         <div className="hero">
-          <div className="hero-text wrap">
-            <h1>Drive the loft railway</h1>
-            <p>A 00 gauge layout inspired by Cornwall and Devon. Take the controls here while the real one gets built.</p>
-          </div>
           <RailwayStage />
         </div>
 
@@ -44,7 +40,7 @@ export default function Home() {
           <div>
             <h2>The plan</h2>
             <p className="lead">One circuit round the loft hatch, with a station, a long passing loop and two sidings.</p>
-            <p>The baseboards are already up. They make a ring about 2.2 by 1.9 metres, with the hatch in the middle to drive from and the roof sloping down on both sides. This is plan C, one of three track plans, and nothing is final yet.</p>
+            <p>The baseboards are already up in Mum&apos;s loft. They make a ring about 2.2 by 1.9 metres, with the hatch in the middle to drive from and the roof sloping down on both sides. That is plan C, the one that needs the least new track. Plans A and B fit the same boards, and nothing is final yet.</p>
           </div>
           <dl className="facts tall">
             <div><dt>Gauge</dt><dd>00, 16.5 mm between the rails</dd></div>
