@@ -91,12 +91,9 @@ const fs = require('node:fs');
     }
     assert.deepEqual(errors, []);
   }, () => localStorage.setItem('railway-sound-muted', 'true'));
-  await check('3D model failures have a clear retry path', async page => {
-    await page.getByRole('button', { name: /^🔇 Mute Sounds$/ }).click();
-    await page.locator('model-viewer').evaluate(el => el.dispatchEvent(new Event('error')));
-    await page.getByRole('button', { name: 'Retry 3D model' }).waitFor();
-    await page.getByRole('button', { name: 'Retry 3D model' }).click();
-    assert.equal(await page.getByRole('button', { name: 'Retry 3D model' }).count(), 0);
+  await check('Loft plan 3D view loads in the layout section', async page => {
+    await page.locator('iframe[title="3D model of the loft plan"]').scrollIntoViewIfNeeded();
+    await page.frameLocator('iframe[title="3D model of the loft plan"]').locator('canvas').waitFor();
   });
   await browser.close();
   console.log(JSON.stringify(results, null, 2));

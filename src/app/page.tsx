@@ -230,39 +230,7 @@ function Hero({ isMuted }: { isMuted: boolean }) {
   );
 }
 
-function ModelViewer3D({ src, onLoad, onError, loaded }: { src: string; onLoad: () => void; onError: () => void; loaded: boolean }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    let finished = false;
-    const handler = () => { finished = true; onLoad(); };
-    const fail = () => { finished = true; onError(); };
-    const timeout = window.setTimeout(() => { if (!finished) onError(); }, 15000);
-    el.addEventListener("load", handler);
-    el.addEventListener("error", fail);
-    el.setAttribute("src", src);
-    el.setAttribute("auto-rotate", "");
-    el.setAttribute("camera-controls", "");
-    el.setAttribute("shadow-intensity", "0.8");
-    el.setAttribute("environment-image", "neutral");
-    el.setAttribute("loading", "eager");
-    return () => {
-      window.clearTimeout(timeout);
-      el.removeEventListener("load", handler);
-      el.removeEventListener("error", fail);
-    };
-  }, [src, onLoad, onError]);
-  return <model-viewer ref={ref} alt="Interactive 3D model" className={`w-full h-full transition-opacity duration-700 ${loaded ? "opacity-100" : "opacity-0"}`} />;
-}
-
 function TheLayout() {
-  const MODEL_3D_URL = "https://modelviewer.dev/shared-assets/models/NeilArmstrong.glb";
-  const [modelLoaded, setModelLoaded] = useState(false);
-  const [modelFailed, setModelFailed] = useState(false);
-  const [modelAttempt, setModelAttempt] = useState(0);
-  const handleModelLoad = useCallback(() => { setModelLoaded(true); setModelFailed(false); }, []);
-  const handleModelError = useCallback(() => setModelFailed(true), []);
   return (
     <section id="layout" className="py-24 px-4">
       <div className="max-w-6xl mx-auto">
@@ -288,20 +256,13 @@ function TheLayout() {
           </Reveal>
           <Reveal delay={0.2}>
             <div className="card-animated card bg-railway-surface border border-railway-border rounded-2xl overflow-hidden">
-              <div className="px-6 pt-6 pb-2 flex items-center justify-between">
-                <div><h3 className="font-heading text-lg font-bold text-railway-text">3D Model</h3><p className="text-railway-muted text-xs mt-0.5">Drag to rotate · Scroll to zoom</p></div>
-                {!modelLoaded && !modelFailed && <div className="text-railway-muted/40 text-xs animate-pulse">Loading...</div>}
+              <div className="px-6 pt-6 pb-2">
+                <h3 className="font-heading text-lg font-bold text-railway-text">3D Model</h3><p className="text-railway-muted text-xs mt-0.5">Loft plan · Drag to turn</p>
               </div>
-              <div className="relative mx-4 mb-4 rounded-xl overflow-hidden" style={{ background: "#0d1020", height: "340px" }}>
-                {!modelLoaded && !modelFailed && <div className="absolute inset-0 flex items-center justify-center"><div className="text-center"><div className="w-10 h-10 border-2 border-railway-accent/30 border-t-railway-accent rounded-full animate-spin mx-auto mb-3"/><p className="text-railway-muted/50 text-xs">Loading 3D model...</p></div></div>}
-                {modelFailed && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-                  <p className="text-railway-muted text-sm">The demo model couldn&apos;t load. You can still explore the track plan.</p>
-                  <button type="button" className="border border-railway-accent/40 rounded-lg px-4 py-2 text-railway-accent text-sm"
-                    onClick={() => { setModelFailed(false); setModelLoaded(false); setModelAttempt(attempt => attempt + 1); }}>Retry 3D model</button>
-                </div>}
-                <ModelViewer3D key={modelAttempt} src={MODEL_3D_URL} onLoad={handleModelLoad} onError={handleModelError} loaded={modelLoaded} />
+              <div className="mx-4 mb-4 rounded-xl overflow-hidden" style={{ background: "#0d1020", height: "340px" }}>
+                <iframe src="/loft-3d/index.html?embed" title="3D model of the loft plan" loading="lazy" className="w-full h-full border-0" />
               </div>
-              <div className="px-6 pb-5"><p className="text-railway-muted/50 text-xs">Demo model (astronaut) · Railway model coming soon</p></div>
+              <div className="px-6 pb-5"><a href="/loft-3d/index.html" className="text-railway-accent text-sm hover:underline">Open the full 3D view: compare plans, run trains, check the roof →</a></div>
             </div>
           </Reveal>
         </div>
