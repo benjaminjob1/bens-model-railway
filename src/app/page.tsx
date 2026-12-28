@@ -12,7 +12,7 @@ const JOURNAL = [
 ];
 
 const NEXT = [
-  ["Track laying", "Once the plan is final: Peco Streamline track, wiring for DCC, and careful ballasting."],
+  ["Track laying", "Once the plan is final: laying the Hornby and Peco track, wiring for DCC, and careful ballasting."],
   ["Fusion 360 renders", "Pictures of the structures as they are drawn, before they are printed."],
   ["A walk-through scan", "When the layout is built, a photogrammetry scan will turn it into a 3D scene you can explore in the browser."],
 ];
@@ -22,7 +22,7 @@ const BENCH = [
   ["RailwayController", "Runs points, signals and routes from the Mac."],
   ["Swiftly S/B", "Track layouts, scenery and operations are planned here."],
   ["Resin printer", "Makes the people. Family first."],
-  ["Track", "Peco Streamline 00, code 100."],
+  ["Track", "Mostly Hornby set track that is already here, with Peco Streamline code 100 where a spot needs it."],
   ["Baseboard", "A ring of boards on timber legs, already built round the loft hatch."],
   ["Control", "DCC, with a computer interface."],
 ];
@@ -34,8 +34,8 @@ export default function Home() {
       <main>
         <div className="hero">
           <div className="hero-text wrap">
-            <h1>Ben&apos;s Model Railway</h1>
-            <p>A 00 gauge railway for the loft, inspired by Cornwall and Devon. Drive it here while the real one gets built.</p>
+            <h1>Drive the loft railway</h1>
+            <p>A 00 gauge layout inspired by Cornwall and Devon. Take the controls here while the real one gets built.</p>
           </div>
           <RailwayStage />
         </div>
