@@ -2,14 +2,14 @@ import * as THREE from "three";
 import { Kit } from "./kit";
 
 export interface Vehicle { group: THREE.Group; length: number; /** Half the distance between bogies. */ reach: number }
-export interface Materials { paint: THREE.Material; glass: THREE.MeshStandardMaterial }
+export interface Materials { paint: THREE.Material; /** For locos, coaches and wagons. */ body: THREE.Material; glass: THREE.MeshStandardMaterial }
 
 const BLACK = 0x1c1d1e, STEEL = 0x55585a, BRASS = 0xc99a3b, BUFFER = 0xb5281c;
 
 /** Vehicles face +x and stand on the rail at y = 0. Sizes are centimetres at 4 mm to the foot. */
 function assemble(paint: Kit, glass: Kit, m: Materials, length: number, reach: number): Vehicle {
   const group = new THREE.Group();
-  group.add(paint.mesh(m.paint), glass.mesh(m.glass));
+  group.add(paint.mesh(m.body), glass.mesh(m.glass));
   return { group, length, reach };
 }
 

@@ -4,6 +4,7 @@ import { groundColour, noise, random } from "./landscape";
 import { LOFT, LOFT_PLANS, toScene, type LoftPlan, type LoftPlanId } from "./loft-plan";
 import { SETTINGS, type Box, type Setting } from "./loft-sets";
 import { buildWagon, wagonsIn, type WagonName } from "./loft-trains";
+import { surface } from "./surfaces";
 import { buildSignal, layTrack, treeModel } from "./scenery";
 import { Road, type Pt } from "./network";
 import type { Materials } from "./trains";
@@ -83,8 +84,8 @@ function planks(base: string, line: string, vertical: boolean) {
 /** Walls and roof are only drawn from inside, so whichever side is nearest the viewer opens up. */
 function roof() {
   const group = new THREE.Group(), X = LOFT.width / 20, back = -LOFT.depth / 20, front = back + LOFT.drawn / 10, eave = FLOOR + LOFT.wall / 10, top = FLOOR + LOFT.roof / 10, r = LOFT.ridge / 20;
-  const wood = new THREE.MeshStandardMaterial({ map: planks("#d9c39c", "#b08a55", true), roughness: 1, emissive: 0x6b4f30, emissiveIntensity: 0.6 });
-  const plain = new THREE.MeshStandardMaterial({ map: planks("#ddd0b6", "#bfae8c", false), roughness: 1 });
+  const wood = surface(new THREE.MeshStandardMaterial({ map: planks("#d9c39c", "#b08a55", true), roughness: 1, emissive: 0x6b4f30, emissiveIntensity: 0.6 }), "timber");
+  const plain = surface(new THREE.MeshStandardMaterial({ map: planks("#ddd0b6", "#bfae8c", false), roughness: 1 }), "timber");
   const middle = new THREE.Vector3(0, FLOOR + 60, (back + front) / 2);
   const face = (points: number[][], uv: (p: number[]) => [number, number], material: THREE.Material) => {
     const [a, b, c] = points.map((p) => new THREE.Vector3(...p));
@@ -171,14 +172,44 @@ function lamps(k: Kit, glass: Kit, set: Setting) {
 
 const LEAVES = [0x4d7034, 0x5f8540, 0x7c913f, 0x3b6a42, 0x94874a], FIRS = [0x2f5a3c, 0x3a6844];
 
-/** Ben's 29 trees, kept off the track, buildings and roads, and under the slope of the roof. */
-function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
-  const rand = random(7), done: [number, number, number][] = [], [a, b, c, d] = LOFT.gap, leafy: THREE.Matrix4[] = [], firs: THREE.Matrix4[] = [];
-  const track = plan.track.flat(), around = (r: number) => ([x, y]: readonly [number, number, ...unknown[]]): Box => [x - r, y - r, x + r, y + r];
-  const solid: Box[] = [...set.platforms, ...set.roads, [a, b, c, d],
+/** Areas where nothing should grow. */
+function occupied(set: Setting): Box[] {
+  const [a, b, c, d] = LOFT.gap, around = (r: number) => ([x, y]: readonly [number, number, ...unknown[]]): Box => [x - r, y - r, x + r, y + r];
+  return [...set.platforms, ...set.roads, [a, b, c, d],
     ...set.buildings.map(({ x, y, length, depth, turned }): Box => { const w = (turned ? depth : length) / 2, h = (turned ? length : depth) / 2; return [x - w, y - h, x + w, y + h]; }),
     ...(set.mail ? [set.mail].map(([x, y]): Box => [x - 130, y - 40, x + 130, y + 40]) : []), ...(set.crossing ? [set.crossing].map(around(90)) : []),
     ...[set.tower, set.crane, ...set.gauges, ...set.huts].map(around(32))];
+}
+
+/** Static grass: 3 to 5 mm fibres in tufts, for the realistic mode. */
+function tufts(set: Setting, plan: LoftPlan) {
+  const rand = random(31), solid = occupied(set), track = plan.track.flat().filter((_, i) => i % 2 === 0), spots: THREE.Matrix4[] = [], tints: THREE.Color[] = [], up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < 34000; i++) {
+    const x = 6 + rand() * (LOFT.width - 12), y = 6 + rand() * (LOFT.depth - 12), [sx, sz] = toScene(x, y);
+    if (solid.some(([x0, y0, x1, y1]) => x > x0 - 6 && x < x1 + 6 && y > y0 - 6 && y < y1 + 6) || track.some(([p, q]) => Math.abs(p - sx) < 3 && Math.abs(q - sz) < 3 && Math.hypot(p - sx, q - sz) < 3)) continue;
+    const [r, g, b] = groundColour(sx + 300, sz + 40, 18, 0), light = 0.6 + rand() * 0.4;
+    spots.push(new THREE.Matrix4().compose(new THREE.Vector3(sx, 0.02, sz), new THREE.Quaternion().setFromAxisAngle(up, rand() * 6.3), new THREE.Vector3().setScalar(0.7 + rand() * 0.6)));
+    tints.push(new THREE.Color().setRGB((r / 255) * light, (g / 255) * light, (b / 255) * light * 0.9, THREE.SRGBColorSpace));
+  }
+  const pos: number[] = [], normal: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.05, reach = 0.1 + (i % 3) * 0.12, x = Math.cos(a), z = Math.sin(a), h = 0.32 + (i % 2) * 0.12;
+    pos.push(x * reach - z * 0.035, 0, z * reach + x * 0.035, x * reach + z * 0.035, 0, z * reach - x * 0.035, x * (reach + 0.12), h, z * (reach + 0.12));
+    normal.push(0, 1, 0, 0, 1, 0, x * 0.3, 1, z * 0.3);
+  }
+  const blades = new THREE.BufferGeometry();
+  blades.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  blades.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  const mesh = new THREE.InstancedMesh(blades, new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide }), spots.length);
+  spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, tints[i]); });
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Ben's 29 trees, kept off the track, buildings and roads, and under the slope of the roof. */
+function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
+  const rand = random(7), done: [number, number, number][] = [], leafy: THREE.Matrix4[] = [], firs: THREE.Matrix4[] = [];
+  const track = plan.track.flat(), solid = occupied(set);
   for (let i = 0; i < 9000 && done.length < 29; i++) {
     const n = done.length, h = (n < 5 ? 165 : n < 14 ? 135 : n < 22 ? 100 : 70) * (0.9 + rand() * 0.2), fir = n % 4 === 1, r = h * (fir ? 0.24 : 0.37), x = rand() * LOFT.width, y = rand() * LOFT.depth;
     if (x < r || y < r || x > LOFT.width - r || y > LOFT.depth - r || headroom(x < LOFT.width / 2 ? x - r * 0.7 : x + r * 0.7) < h + 25) continue;
@@ -195,6 +226,7 @@ function trees(group: THREE.Group, set: Setting, plan: LoftPlan) {
     const mesh = new THREE.InstancedMesh(model.mesh(material).geometry, material, spots.length);
     spots.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, new THREE.Color(tints[Math.floor(noise(i * 3.7, 2) * tints.length)])); });
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.leaves = { size: 1.3, density: 1.2 };
     group.add(mesh);
   });
 }
@@ -224,10 +256,10 @@ export function buildLoft(id: LoftPlanId, m: Materials) {
   lineside(paint, glass, set, plan);
   lamps(paint, glass, set);
   paint.at();
-  layTrack(plan.track, RAIL_Y, paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
+  layTrack(plan.track, RAIL_Y, group);
   const signals = plan.posts.map(({ x, y, heading }) => { const [sx, sz] = toScene(x, y); return buildSignal(paint, m.paint, { x: sx, z: sz, turn: (heading * Math.PI) / 180 }); });
   const wagons = yard(m, set, plan);
-  group.add(grass(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })), roof(), ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
+  group.add(grass(surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), "ground")), roof(), ...signals.map((s) => s.group), wagons.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
   trees(group, set, plan);
-  return { group, signals, arrange: wagons.arrange };
+  return { group, signals, arrange: wagons.arrange, detail: () => tufts(set, plan) };
 }

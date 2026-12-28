@@ -76,7 +76,7 @@ export default function Home() {
               <p className="lead">Nine lines, from Brunel&apos;s bridge over the Tamar to the beach at Penzance.</p>
               <Link className="button" href="/real-railways">Explore the real railways</Link>
             </div>
-            <SouthWestMap active="cornish-main" />
+            <SouthWestMap picked={["cornish-main"]} />
           </div>
         </section>
       </main>

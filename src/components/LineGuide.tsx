@@ -4,25 +4,30 @@ import { useEffect, useRef, useState } from "react";
 import SouthWestMap, { LineStrip } from "./SouthWestMap";
 import { LINES } from "@/lib/lines";
 
-/** The map stays in view and follows whichever line is being read. On phones it scrolls away, and a slim strip stands in for it. */
+/** The map starts plain. Names and lines are picked by the reader, and until then it follows the line being read. On phones it scrolls away, and a slim strip stands in for it. */
 export default function LineGuide() {
-  const [active, setActive] = useState(LINES[0].id);
+  const [active, setActive] = useState<string | null>(null);
   const [mapGone, setMapGone] = useState(false);
-  // On phones a line can be picked out on the full map without leaving it.
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [names, setNames] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const map = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const sections = LINES.map((l) => document.getElementById(l.id)).filter((el): el is HTMLElement => !!el);
-    let frame = 0, gone = false;
+    let frame = 0, gone = false, reading: string | null = null;
     const read = () => {
       frame = 0;
       const mark = window.innerHeight * 0.55;
       const passed = sections.filter((el) => el.getBoundingClientRect().top < mark);
-      setActive((passed.at(-1) ?? sections[0]).id);
-      const nowGone = (map.current?.getBoundingClientRect().bottom ?? 1) <= 0;
-      if (nowGone && !gone) setPicked(null);
+      const box = map.current?.getBoundingClientRect(), nowGone = !!box && box.bottom <= 0;
+      const phone = matchMedia("(max-width: 48rem)").matches, reached = phone ? nowGone : !!box && box.top <= 1;
+      const now = reached ? passed.at(-1)?.id ?? null : null;
+      // Moving on to read something else hands the map back to the line being read.
+      if (phone ? nowGone && !gone : now !== reading) setPicked([]);
       gone = nowGone;
+      reading = now;
+      setActive(now);
       setMapGone(nowGone);
     };
     const onScroll = () => { frame ||= requestAnimationFrame(read); };
@@ -34,22 +39,28 @@ export default function LineGuide() {
   const show = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   const go = (id: string) => show(document.getElementById(id));
 
-  const pick = (id: string) => (matchMedia("(max-width: 48rem)").matches ? setPicked(id) : go(id));
-  const shown = LINES.find((l) => l.id === (picked ?? active))!;
+  const pick = (id: string) => setPicked((all) => (all.includes(id) ? all.filter((l) => l !== id) : [...all, id]));
+  const last = LINES.find((l) => l.id === picked.at(-1)), current = active ?? LINES[0].id;
 
   return (
     <div className="guide">
       <div className="guide-map" ref={map}>
-        <SouthWestMap active={shown.id} onPick={pick} />
-        <nav aria-label="Lines">
-          {LINES.map((l) => <a key={l.id} href={`#${l.id}`} aria-current={shown.id === l.id ? "true" : undefined} onClick={(e) => { e.preventDefault(); pick(l.id); }}>{l.name}</a>)}
-        </nav>
-        <button type="button" className="button guide-read" onClick={() => go(shown.id)}>Read about the {shown.name}</button>
+        <SouthWestMap picked={picked.length ? picked : active ? [active] : []} names={names} onPick={pick} />
+        <div className="guide-options" role="group" aria-label="Map options">
+          <button type="button" aria-pressed={names} onClick={() => setNames(!names)}>Station names</button>
+          <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>Choose lines</button>
+        </div>
+        {choosing && (
+          <div className="guide-options" role="group" aria-label="Lines">
+            {LINES.map((l) => <button type="button" key={l.id} aria-pressed={picked.includes(l.id)} onClick={() => pick(l.id)}>{l.name}</button>)}
+          </div>
+        )}
+        {last && <button type="button" className="button guide-read" onClick={() => go(last.id)}>Read about the {last.name}</button>}
       </div>
       <div className="guide-strip" data-shown={mapGone}>
-        <select aria-label="Line" value={active} onChange={(e) => go(e.target.value)}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-        <button type="button" aria-label="Back to the full map" onClick={() => { setPicked(active); show(map.current); }}>
-          <LineStrip active={active} />
+        <select aria-label="Line" value={current} onChange={(e) => go(e.target.value)}>{LINES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+        <button type="button" aria-label="Back to the full map" onClick={() => { setPicked([current]); show(map.current); }}>
+          <LineStrip active={current} />
           <span>Full map</span>
         </button>
       </div>

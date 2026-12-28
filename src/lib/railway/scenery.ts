@@ -3,6 +3,7 @@ import { Kit, graniteTexture, sweep, type Place } from "./kit";
 import { WATER_Y, creek, field, ground, groundColour, noise, onBoard, random, tunnelHill } from "./landscape";
 import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine } from "./track";
 import type { Pt } from "./network";
+import { surface } from "./surfaces";
 import { wagon, type Materials } from "./trains";
 
 const BASE_Y = -6;
@@ -50,12 +51,13 @@ function fascia(material: THREE.Material) {
   return new THREE.Mesh(g, material);
 }
 
-export function layTrack(lines: Pt[][], railY: number, kit: Kit, scene: THREE.Group, paint: THREE.Material) {
+export function layTrack(lines: Pt[][], railY: number, scene: THREE.Group) {
+  const bed = new Kit(), rails = new Kit(), plain = { vertexColors: true, roughness: 0.72, side: THREE.DoubleSide };
   const sleepers: [number, number, number][] = [];
   lines.forEach((points, n) => {
-    kit.add(sweep(points, [[-2.7, -0.75], [-1.8, -0.05], [1.8, -0.05], [2.7, -0.75]], railY - 0.36 + n * 0.012), 0x8d877b);
+    bed.add(sweep(points, [[-2.7, -0.75], [-1.8, -0.05], [1.8, -0.05], [2.7, -0.75]], railY - 0.36 + n * 0.012), 0x8d877b);
     for (const o of [-0.86, 0.86]) {
-      kit.add(sweep(points, [[o - 0.07, -0.12], [o - 0.07, 0.14], [o + 0.07, 0.14], [o + 0.07, -0.12]], railY - 0.14), 0xa8a39a);
+      rails.add(sweep(points, [[o - 0.07, -0.12], [o - 0.07, 0.14], [o + 0.07, 0.14], [o + 0.07, -0.12]], railY - 0.14), 0xa8a39a);
     }
     let travelled = 0;
     for (let i = 1; i < points.length; i++) {
@@ -64,14 +66,14 @@ export function layTrack(lines: Pt[][], railY: number, kit: Kit, scene: THREE.Gr
       if (travelled >= 0.98) { travelled = 0; sleepers.push([bx, bz, Math.atan2(-(bz - az), bx - ax)]); }
     }
   });
-  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.2, 3), paint, sleepers.length);
+  const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.2, 3), surface(new THREE.MeshStandardMaterial({ roughness: 1 }), "paint"), sleepers.length);
   const m = new THREE.Matrix4(), dark = new THREE.Color(0x4b4037);
   sleepers.forEach(([x, z, a], i) => {
     mesh.setMatrixAt(i, m.makeRotationY(a).setPosition(x, railY - 0.36, z));
     mesh.setColorAt(i, dark);
   });
   mesh.receiveShadow = true;
-  scene.add(mesh);
+  scene.add(mesh, bed.mesh(surface(new THREE.MeshStandardMaterial(plain), "ballast")), rails.mesh(surface(new THREE.MeshStandardMaterial(plain), "rail")));
 }
 
 function viaduct(granite: THREE.Material) {
@@ -244,6 +246,7 @@ function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => 
       mesh.setColorAt(i, p.tint === 2 ? yellow : c.lerpColors(greens[0], greens[1], p.tint).multiplyScalar(n ? 0.8 : 1));
     });
     mesh.castShadow = mesh.receiveShadow = true;
+    mesh.userData.leaves = n ? { size: 0.9, density: 1.1 } : { size: 1.6, density: 0.8 };
     scene.add(mesh);
   });
 }
@@ -275,8 +278,8 @@ export function treeModel() {
 
 export function buildScenery(m: Materials) {
   const group = new THREE.Group(), paint = new Kit(), glass = new Kit();
-  const land = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
-  const granite = new THREE.MeshStandardMaterial({ map: graniteTexture(), roughness: 0.95, side: THREE.DoubleSide });
+  const land = surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide }), "ground");
+  const granite = surface(new THREE.MeshStandardMaterial({ map: graniteTexture(), roughness: 0.95, side: THREE.DoubleSide }), "stone");
   group.add(landMesh(TUNNEL_X, BOARD.x, ground, land), landMesh(-BOARD.x, TUNNEL_X, tunnelHill, land));
   group.add(fascia(new THREE.MeshStandardMaterial({ color: 0x40595a, roughness: 0.8, side: THREE.DoubleSide })));
   group.add(viaduct(granite), portals(granite, new THREE.MeshStandardMaterial({ color: 0x77725f, roughness: 1, side: THREE.DoubleSide })));
@@ -286,7 +289,7 @@ export function buildScenery(m: Materials) {
   water.receiveShadow = true;
   group.add(water);
 
-  layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
+  layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, group);
   station(paint, glass);
   engineHouse(paint, glass);
   harbour(paint);

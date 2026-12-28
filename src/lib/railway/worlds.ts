@@ -3,7 +3,7 @@ import type { LayoutId } from "./layouts";
 import { LOFT, type LoftPlanId } from "./loft-plan";
 import { SETTINGS } from "./loft-sets";
 import { RAIL_Y, buildLoft } from "./loft";
-import { buildLoftTrain } from "./loft-trains";
+import { buildLoftTrain, locoStyle } from "./loft-trains";
 import { buildScenery, type Signal } from "./scenery";
 import { TRACK_Y } from "./track";
 import { buildHarbourTrain, type Materials, type Vehicle } from "./trains";
@@ -22,21 +22,26 @@ export interface World {
   buildTrain(id: string): Vehicle[];
   /** Parks whatever these trains are not using. */
   arrange?(trains: string[]): void;
+  /** Extra scenery for the realistic mode. */
+  detail?(): THREE.Object3D;
   makesSmoke(id: string, x: number): boolean;
+  /** What the driver sees: a boiler and a firebox, or a desk. */
+  cab(id: string): { style: "steam" | "diesel"; colour: number };
   /** Aims the trackside camera. */
   watch(camera: THREE.PerspectiveCamera, look: THREE.Vector3, loco: THREE.Vector3, portrait: boolean, dt: number): void;
 }
 
 function loft(id: LoftPlanId, m: Materials): World {
-  const { group, signals, arrange } = buildLoft(id, m);
+  const { group, signals, arrange, detail } = buildLoft(id, m);
   return {
-    group, signals, arrange, railY: RAIL_Y,
+    group, signals, arrange, detail, railY: RAIL_Y,
     lamps: SETTINGS[id].glow,
     headlight: 110,
     ground: { y: -LOFT.boardHeight / 10 - 2.6, width: 330, depth: 400 },
     board: { turn: 0.24, width: 250, portraitWidth: 214, height: 148, back: 32, tilt: 0.66, portraitTilt: 0.86, look: [0, -6, 6], reach: [LOFT.width / 20, LOFT.depth / 20] },
     buildTrain: (train) => buildLoftTrain(train, m),
     makesSmoke: (train) => train !== "intercity",
+    cab: locoStyle,
     watch(camera, look, loco, portrait, dt) {
       // Standing in the hatch, turning to follow the train.
       camera.fov = portrait ? 62 : 46;
@@ -56,6 +61,7 @@ function harbour(m: Materials): World {
     ground: { y: -9, width: 430, depth: 220 },
     board: { turn: 0.42, width: 318, portraitWidth: 244, height: 128, back: 34, tilt: 0.44, portraitTilt: 0.76, look: [0, 5, 10], reach: [148, 66] },
     buildTrain: (id) => buildHarbourTrain(id, m),
+    cab: (id) => (id === "steam" ? { style: "steam", colour: 0x173821 } : { style: "diesel", colour: 0x1d4f79 }),
     makesSmoke: (id, x) => id === "steam" && x > -90,
     watch(camera, look, loco, portrait, dt) {
       camera.fov = 34;

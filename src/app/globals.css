@@ -58,8 +58,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stage canvas[data-close="true"] { touch-action: none; }
 .plans { width: fit-content; margin: 1.5rem auto 0; position: relative; z-index: 1; }
 .zoom { position: absolute; right: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; display: grid; gap: .4rem; justify-items: end; }
-.zoom button { min-width: 2.75rem; height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 99px; background: var(--page); }
-.zoom button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+.realistic { position: absolute; left: max(1rem, calc((100% - 72rem) / 2)); bottom: 1rem; }
+.realistic, .zoom button { min-width: 2.75rem; height: 2.75rem; padding: 0 .8rem; border: 0; border-radius: 99px; background: var(--page); }
+.realistic[aria-pressed="true"], .zoom button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
 .zoom button[aria-label] { font-size: 1.5rem; line-height: 1; }
 .zoom button:disabled { color: var(--soft); opacity: .6; cursor: default; }
 .views { position: absolute; bottom: 1rem; left: 50%; translate: -50%; }
@@ -154,11 +155,11 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
 .guide { display: grid; grid-template-columns: 1.35fr 1fr; background: var(--band); }
 .guide-map { position: sticky; top: 0; align-self: start; height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 1.75rem; overflow: hidden; padding: 1.5rem 0 1.5rem 1.5rem; }
 .guide-map .map-line { cursor: pointer; }
-.guide-map nav { display: flex; flex-wrap: wrap; gap: .25rem; }
-.guide-map nav a { padding: .5rem .8rem; border-radius: 99px; text-decoration: none; line-height: 1.3; }
-.guide-map nav a:hover { text-decoration: underline; }
-.guide-map nav a[aria-current] { background: var(--ink); color: var(--page); }
-.guide-strip, .guide-read { display: none; }
+.guide-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.guide-options button { padding: .5rem 1rem; border: 1px solid var(--soft); border-radius: 99px; background: none; color: var(--ink); line-height: 1.3; }
+.guide-options button[aria-pressed="true"], .guide-options button[aria-expanded="true"] { background: var(--ink); border-color: var(--ink); color: var(--page); }
+.guide-read { width: fit-content; }
+.guide-strip { display: none; }
 .guide-lines { background: var(--page); padding: 0 clamp(1.5rem, 4vw, 4rem); margin-left: 1.5rem; }
 .guide-lines section { padding-block: 5rem; min-height: 78vh; scroll-margin-top: 0; }
 .guide-lines section + section { border-top: 1px solid var(--rule); }
@@ -183,7 +184,7 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .hero-text p { font-size: 1.1rem; }
   .stage canvas { height: 21rem; }
   .switch span { padding: .7rem .8rem; }
-  .views { bottom: .75rem; } .zoom { bottom: 4.5rem; }
+  .views { bottom: .75rem; } .zoom, .realistic { bottom: 4.5rem; }
   .box { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .box-diagram { display: none; }
   .box-levers button { padding-inline: .6rem; } .box-light { order: 1; }
@@ -196,8 +197,8 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   .guide { display: block; }
   .guide-map { position: static; height: auto; padding: 1rem 0 1.75rem; gap: 1rem; }
   .guide-map .map { width: 94%; }   .guide-map .map-stop text { display: block; font-size: 29px; } .guide-map .map-stop[data-on="true"] text { font-size: 32px; } .guide-map .map-hit { stroke-width: 60; }
-  .guide-map nav { padding-inline: .75rem; gap: 0; } .guide-map nav a { padding: .65rem .7rem; }
-  .guide-read { display: block; width: fit-content; margin-inline: 1.25rem; }
+  .guide-options { padding-inline: 1.25rem; } .guide-options button { min-height: 2.75rem; }
+  .guide-read { margin-inline: 1.25rem; }
   .guide-strip { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; height: 5rem; margin-bottom: -5rem; background: var(--band); border-bottom: 1px solid var(--rule); overflow: hidden; visibility: hidden; translate: 0 -100%; transition: translate .25s, visibility .25s; }
   .guide-strip[data-shown="true"] { visibility: visible; translate: 0 0; }
   .guide-strip button { position: relative; height: 5rem; padding: 0; background: none; border: 0; }

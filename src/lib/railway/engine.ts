@@ -2,6 +2,9 @@ import * as THREE from "three";
 import { LAYOUTS, type LayoutId, type View } from "./layouts";
 import { Network, scaleMph, type Option, type Pt, type Run, type Waiting } from "./network";
 import type { Materials, Vehicle } from "./trains";
+import { CabInterior } from "./cab";
+import type { Realism } from "./realism";
+import { surface } from "./surfaces";
 import { createWorld, type World } from "./worlds";
 
 export interface Frame {
@@ -41,6 +44,14 @@ export class Railway {
   private readonly observer: ResizeObserver;
   private readonly watcher: IntersectionObserver;
   private trains: Train[] = [];
+  private realism: Realism | null = null;
+  private cab: CabInterior | null = null;
+  /** How far the driver has turned to look round, in the cab. */
+  private glance = 0;
+  private realistic = false;
+  /** Pixels drawn for each one shown in the realistic mode, and the time a frame has been taking. */
+  private sharpness = 1.5;
+  private pace = 0.016;
   private light = 1;
   private lampsOn = false;
   private azimuth: number;
@@ -54,6 +65,7 @@ export class Railway {
   private touched = false;
   private last = 0;
   private visible = true;
+  private gone = false;
   private handle = 0;
   private armAngle = 0;
   private readonly look = new THREE.Vector3(0, 6, 4);
@@ -68,6 +80,8 @@ export class Railway {
 
   /** The train being driven, which the cameras follow. */
   driving = 0;
+  /** Whether the inside of the cab shows round the view from it. */
+  interior = true;
   calm = false;
 
   constructor(private readonly layout: LayoutId, trains: string[], private readonly canvas: HTMLCanvasElement, private readonly onFrame: (f: Frame) => void) {
@@ -76,7 +90,8 @@ export class Railway {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.materials = {
-      paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide }),
+      paint: surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide }), "paint"),
+      body: surface(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, side: THREE.DoubleSide }), "body"),
       glass: new THREE.MeshStandardMaterial({ color: 0x2c3a42, roughness: 0.2, metalness: 0.2, emissive: 0xffc56a, emissiveIntensity: 0 }),
     };
     const world = this.world = createWorld(layout, this.materials);
@@ -128,7 +143,7 @@ export class Railway {
   setLever(id: string, option: Option) { this.network.wanted[id] = option; }
   setSignal(clear: boolean) { this.network.signalClear = clear; }
   setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
-  setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; } }
+  setView(view: View) { if (view !== this.viewing) { this.viewing = view; this.resetZoom(); this.zoom = 1; this.glance = 0; } }
 
   /** Puts these trains on the track. One train swapped for another carries on from the same place; two start again from the station. */
   setTrains(kinds: string[]) {
@@ -187,14 +202,32 @@ export class Railway {
     tint(this.sky.color, a.sky, b.sky);
     tint(this.sky.groundColor, a.ground, b.ground);
     this.sun.intensity = blend(a.strength, b.strength);
-    this.sky.intensity = blend(a.glow, b.glow);
+    // The realistic mode fills in some of the light from the room around the railway instead.
+    this.sky.intensity = blend(a.glow, b.glow) * (this.realistic ? 0.5 : 1);
+    if (this.realistic) this.sun.intensity *= 1.15;
+    this.scene.environmentIntensity = 0.06 + light * 0.2;
     this.sun.position.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
     this.materials.glass.emissiveIntensity = lampsOn ? 1.5 : 0;
     this.lamps.forEach((l) => { l.intensity = lampsOn ? l.userData.power : 0; });
     this.trains.forEach((t) => { t.headlight.intensity = lampsOn ? this.world.headlight : 0; });
   }
 
+  /** Switches the realistic mode, which is fetched and built the first time. */
+  async setRealistic(on: boolean) {
+    this.realistic = on;
+    if (on && !this.realism) {
+      const { Realism } = await import("./realism");
+      if (this.gone) return;
+      this.realism ??= new Realism(this.renderer, this.scene, this.camera, this.world.detail?.());
+    }
+    this.realism?.show(this.realistic);
+    this.sun.shadow.radius = this.realistic ? 2.5 : 1;
+    this.setLight(this.light, this.lampsOn);
+    this.resize();
+  }
+
   dispose() {
+    this.gone = true;
     cancelAnimationFrame(this.handle);
     this.visible = false;
     this.observer.disconnect();
@@ -208,6 +241,8 @@ export class Railway {
     this.canvas.removeEventListener("touchstart", this.onTouch);
     this.canvas.removeEventListener("touchmove", this.onTouch);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.realism?.dispose();
+    this.cab?.dispose();
     this.renderer.dispose();
   }
 
@@ -234,6 +269,7 @@ export class Railway {
       this.zoomAt(now.gap / this.pinch.gap, middle);
       this.pinch = now;
     } else if (board && this.zoom > 1 && !e.shiftKey) this.slide(from, to);
+    else if (this.viewing === "cab") this.glance = THREE.MathUtils.clamp(this.glance + ((to.x - from.x) / this.canvas.clientWidth) * 2, -1.7, 1.7);
     else if (board) this.turnBy(-((to.x - from.x) / this.canvas.clientWidth) * 3.2, e.pointerType === "touch" ? 0 : ((to.y - from.y) / this.canvas.clientHeight) * 2.4);
   };
   private readonly onUp = (e: PointerEvent) => { this.fingers.delete(e.pointerId); this.pinch = this.spread(); };
@@ -291,7 +327,13 @@ export class Railway {
     const dt = this.last ? Math.min(0.05, (now - this.last) / 1000) : 0.016;
     this.last = now;
     this.advance(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.realistic && this.realism) {
+      this.pace += ((this.last ? dt : 0.016) - this.pace) * 0.04;
+      // Slower machines get a softer picture rather than a jerky one.
+      if (this.pace > 0.036 && this.sharpness > 0.7) { this.sharpness -= 0.25; this.pace = 0.02; this.resize(); }
+      this.realism.render();
+    }
+    else this.renderer.render(this.scene, this.camera);
   };
 
   /** Move everything on by dt seconds. Public so a test can step the scene without waiting for frames. */
@@ -333,9 +375,23 @@ export class Railway {
     this.zoom += (this.zoomTo - this.zoom) * (this.calm ? 1 : 1 - Math.exp(-dt * 7));
     if (Math.abs(this.zoomTo - this.zoom) < 0.005) this.zoom = this.zoomTo;
     cam.zoom = this.viewing === "board" ? 1 : this.zoom;
+    if (this.cab) this.cab.group.visible = this.viewing === "cab" && this.interior;
+    cam.near = this.viewing === "cab" ? 0.1 : 0.5;
     if (this.viewing === "cab") {
       cam.position.copy(loco.position).addScaledVector(ahead, train.vehicles[0].length / 2 + 0.8).setY(this.world.railY + 4.6);
       cam.lookAt(cam.position.clone().addScaledVector(ahead, 40).setY(this.world.railY + 2.6));
+      if (this.interior) {
+        const { style, colour } = this.world.cab(train.kind);
+        if (this.cab?.key !== `${style}${colour}`) {
+          this.cab?.dispose();
+          this.cab = new CabInterior(style, colour);
+          this.scene.add(this.cab.group);
+        }
+        this.cab.group.position.copy(cam.position);
+        this.cab.group.quaternion.copy(cam.quaternion);
+        this.cab.set(train.run.throttle, scaleMph(train.run.speed), this.lampsOn, this.light);
+      }
+      cam.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), this.glance);
     } else if (this.viewing === "lineside") {
       this.world.watch(cam, this.look, loco.position, cam.aspect < 0.95, dt);
     } else {
@@ -413,8 +469,10 @@ export class Railway {
   private resize() {
     const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
     if (!w || !h) return;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, w < 700 ? 2 : 1.75));
+    const ratio = Math.min(window.devicePixelRatio, this.realistic ? this.sharpness : w < 700 ? 2 : 1.75);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(w, h, false);
+    this.realism?.resize(Math.round(w * ratio), Math.round(h * ratio));
     this.camera.aspect = w / h;
   }
 }

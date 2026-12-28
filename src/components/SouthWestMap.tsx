@@ -33,30 +33,30 @@ export function LineStrip({ active }: { active: string }) {
   );
 }
 
-/** Cornwall and west Devon, with stations in their real positions. Lines run straight between them. */
-export default function SouthWestMap({ active, onPick }: { active?: string; onPick?: (id: string) => void }) {
+/** Cornwall and west Devon, with stations in their real positions. Lines run straight between them. Without `names`, only the picked lines show their stations. */
+export default function SouthWestMap({ picked = [], names = true, onPick }: { picked?: string[]; names?: boolean; onPick?: (id: string) => void }) {
   const seen = new Set<string>();
-  const stops = LINES.flatMap((line) => line.stops.map((s) => ({ ...s, line: line.id }))).sort((a, b) => Number(b.line === active) - Number(a.line === active))
-    .filter((s) => !seen.has(s.name) && seen.add(s.name));
-  const ordered = [...LINES].sort((a, b) => Number(a.id === active) - Number(b.id === active));
+  const stops = LINES.flatMap((line) => line.stops.map((s) => ({ ...s, line: line.id }))).sort((a, b) => Number(picked.includes(b.line)) - Number(picked.includes(a.line)))
+    .filter((s) => !seen.has(s.name) && seen.add(s.name)).filter((s) => names || picked.includes(s.line));
+  const ordered = [...LINES].sort((a, b) => Number(picked.includes(a.id)) - Number(picked.includes(b.id)));
   return (
     <svg className="map" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Map of the railways of Cornwall and west Devon">
       {/* On phones the land fades out to the north, clear of the words above the map. */}
       <linearGradient id="north" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="-20" y2="90"><stop offset="0" stopOpacity="0" /><stop offset="1" /></linearGradient>
       <path className="map-land" d={land} />
       {ordered.map((line) => (
-        <g key={line.id} className="map-line" data-status={line.status} data-active={active === line.id} onClick={onPick && (() => onPick(line.id))}>
+        <g key={line.id} className="map-line" data-status={line.status} data-active={picked.includes(line.id)} onClick={onPick && (() => onPick(line.id))}>
           <path className="map-hit" d={route(line.stops)} />
           <path className="map-bed" d={route(line.stops)} />
           <path className="map-rail" d={route(line.stops)} />
         </g>
       ))}
       {stops.map((s) => {
-        const on = s.line === active, side = s.label ?? "e";
+        const on = picked.includes(s.line), side = s.label ?? "e";
         return (
           <g key={s.name} className="map-stop" data-side={side} data-on={on} data-closed={s.closed} transform={`translate(${px(s.at[1])} ${py(s.at[0])})`}>
             <circle r={on ? 7 : 5} />
-            {s.label && <text x={offset[side][0]} y={offset[side][1]} textAnchor={offset[side][2]}>{s.name}</text>}
+            {names && s.label && <text x={offset[side][0]} y={offset[side][1]} textAnchor={offset[side][2]}>{s.name}</text>}
           </g>
         );
       })}

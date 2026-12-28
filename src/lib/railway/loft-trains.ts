@@ -103,7 +103,7 @@ function build(item: Item, m: Materials): Vehicle {
       wheels(k, [-L / 3, 0, L / 3], 7);
     } else wagon(k, item);
   }
-  group.add(k.mesh(m.paint));
+  group.add(k.mesh(m.body));
   if (glazed) group.add(g.mesh(m.glass));
   return { group, length: item.length / 10, reach: (item.length / 10) * (item.kind === "coach" || item.kind === "diesel" ? 0.34 : 0.28) };
 }
@@ -149,4 +149,8 @@ const TRAINS: Record<string, { items: Item[]; wagons?: WagonName[] }> = {
 
 export const buildWagon = (name: WagonName, m: Materials) => build(WAGONS[name], m);
 export const wagonsIn = (train: string): WagonName[] => TRAINS[train].wagons ?? [];
+export function locoStyle(train: string): { style: "steam" | "diesel"; colour: number } {
+  const [loco] = TRAINS[train].items;
+  return loco.kind === "steam" ? { style: "steam", colour: loco.colour } : { style: "diesel", colour: 0x1f4f78 };
+}
 export const buildLoftTrain = (train: string, m: Materials) => [...TRAINS[train].items, ...wagonsIn(train).map((w) => WAGONS[w])].map((item) => build(item, m));

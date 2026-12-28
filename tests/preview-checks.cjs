@@ -1,4 +1,5 @@
-// Browser checks. Needs the built site running at http://localhost:3000 (npm run build && npm start).
+// Browser checks. Add part of a check's name to run only the checks that match.
+// Needs the built site running at http://localhost:3000 (npm run build && npm start).
 const { chromium } = require('@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -9,6 +10,7 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
 (async () => {
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox', '--enable-unsafe-swiftshader'] });
   async function check(name, run, options = {}) {
+    if (process.argv[2] && !name.includes(process.argv[2])) return { name, passed: true, skipped: true };
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...options.context });
     const page = await context.newPage();
     const errors = [];
@@ -117,6 +119,24 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByRole('button', { name: 'Night' }).click();
       assert.equal(await light.inputValue(), '0');
     }),
+    await check('The cab interior and realistic mode turn on and off, and stay on when the layout changes', async page => {
+      await ready(page);
+      const interior = page.getByRole('button', { name: 'Interior' }), realistic = page.getByRole('button', { name: 'Realistic' });
+      assert.equal(await interior.count(), 0, 'only offered in the cab');
+      await page.getByText('In the cab').click();
+      assert.equal(await interior.getAttribute('aria-pressed'), 'true');
+      await interior.click();
+      assert.equal(await interior.getAttribute('aria-pressed'), 'false');
+      await realistic.click();
+      await page.waitForFunction(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Realistic').getAttribute('aria-pressed') === 'true');
+      await page.waitForTimeout(1500);
+      await page.getByText('Harbour', { exact: true }).click();
+      await ready(page);
+      assert.equal(await realistic.getAttribute('aria-pressed'), 'true');
+      await page.waitForTimeout(1500);
+      await realistic.click();
+      assert.equal(await realistic.getAttribute('aria-pressed'), 'false');
+    }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);
       await page.waitForTimeout(1000);
@@ -133,8 +153,17 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
     }),
     await check('Map follows the line being read', async page => {
       await page.goto(URL + '/real-railways');
-      await page.getByRole('link', { name: 'Helston branch' }).click();
-      await page.waitForFunction(() => document.querySelector('.guide-map nav a[aria-current]')?.textContent === 'Helston branch', null, { timeout: 8000 });
+      const on = page.locator('.guide-map .map-line[data-active="true"]');
+      assert.equal(await on.count(), 0, 'plain at first');
+      await page.evaluate(() => document.getElementById('helston').scrollIntoView({ behavior: 'instant' }));
+      await on.waitFor();
+      await page.getByRole('button', { name: 'Choose lines' }).click();
+      const choices = page.getByRole('group', { name: 'Lines', exact: true });
+      await choices.getByRole('button', { name: 'Looe Valley Line' }).click();
+      await page.getByRole('button', { name: 'Read about the Looe Valley Line' }).click();
+      await page.waitForFunction(() => Math.abs(document.getElementById('looe-valley').getBoundingClientRect().top) < 100, null, { timeout: 8000 });
+      await page.waitForFunction(() => !document.querySelector('.guide-read'), null, { timeout: 8000 });
+      assert.equal(await on.count(), 1);
     }, { context: { viewport: { width: 1280, height: 800 } } }),
     await check('On a phone a slim strip stands in for the map once it is gone, picks the line, and leads back', async page => {
       await page.goto(URL + '/real-railways');
@@ -152,22 +181,29 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.waitForFunction(() => { const r = document.querySelector('.guide-map').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, null, { timeout: 8000 });
       await back.waitFor({ state: 'hidden' });
     }),
-    await check('On a phone lines can be picked out on the full map, with names, then read about', async page => {
+    await check('On a phone the full map starts plain, names and lines are optional, and a line leads to its story', async page => {
       await page.goto(URL + '/real-railways');
       const map = page.locator('.guide-map');
       await map.scrollIntoViewIfNeeded();
       const before = await page.evaluate(() => scrollY);
-      await map.getByRole('link', { name: 'Helston branch' }).click();
-      assert.equal(await map.locator('.map-line[data-active="true"]').count(), 1);
-      assert.equal(await map.locator('.map-stop[data-on="true"] text').allTextContents().then(t => t.join()), 'Helston');
+      const on = map.locator('.map-line[data-active="true"]'), names = map.getByRole('button', { name: 'Station names' });
+      assert.equal(await on.count() + await map.locator('.map-stop').count(), 0, 'plain at first');
+      await names.click();
       assert.ok(await map.getByText('Falmouth Docks').isVisible());
-      await map.locator('.map-line').filter({ has: page.locator('.map-hit') }).first().waitFor();
+      await names.click();
+      assert.equal(await map.locator('.map-stop').count(), 0);
+      await map.getByRole('button', { name: 'Choose lines' }).click();
+      await map.getByRole('button', { name: 'Looe Valley Line' }).click();
+      await map.getByRole('button', { name: 'Helston branch' }).click();
+      assert.equal(await on.count(), 2);
+      await map.getByRole('button', { name: 'Looe Valley Line' }).click();
+      assert.equal(await on.count(), 1);
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 60, 'stays on the map');
       await map.getByRole('button', { name: 'Read about the Helston branch' }).click();
       await page.waitForFunction(() => Math.abs(document.getElementById('helston').getBoundingClientRect().top - 80) < 3, null, { timeout: 8000 });
       await page.getByRole('button', { name: 'Back to the full map' }).click();
       await page.waitForTimeout(1500);
-      assert.equal(await map.locator('nav a[aria-current]').innerText(), 'Helston branch');
+      assert.equal(await map.locator('[aria-label="Lines"] [aria-pressed="true"]').innerText(), 'Helston branch');
     }),
     await check('Site works when browser storage is blocked', async page => {
       await page.getByRole('button', { name: 'Night' }).click();

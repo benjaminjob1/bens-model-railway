@@ -13,9 +13,11 @@ const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === 
 const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
 interface Lighting { light: number; lamps: boolean }
+interface Look { realistic: boolean; interior: boolean }
 
 export default function RailwayStage() {
   const [layout, setLayout] = useState<LayoutId>("c");
+  const [look, setLook] = useState<Look>({ realistic: false, interior: true });
   const night = useNight();
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
@@ -30,12 +32,14 @@ export default function RailwayStage() {
         {CHOICES.map((id) => <label key={id}><input type="radio" name="layout" checked={layout === id} onChange={() => setLayout(id)} /><span>{LAYOUTS[id].name}</span></label>)}
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
-      <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} />
+      <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })} />
     </>
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight }: { layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void }) {
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior }, onLook }: {
+  layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
+}) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
@@ -95,8 +99,10 @@ function Stage({ layout, lighting: { light, lamps }, onLight }: { layout: Layout
     for (const id in levers) r.setLever(id, levers[id]);
     r.setView(view);
     r.calm = calm;
-  }, [status, running, throttles, parked, driving, clear, levers, view, calm]);
+    r.interior = interior;
+  }, [status, running, throttles, parked, driving, clear, levers, view, calm, interior]);
   useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
+  useEffect(() => { if (status === "ready") railway.current?.setRealistic(realistic); }, [status, realistic]);
 
   // At the end of the line a train rests, then comes back the way it went.
   const ended = live.waiting.map((w) => w === "end").join();
@@ -146,8 +152,10 @@ function Stage({ layout, lighting: { light, lamps }, onLight }: { layout: Layout
       <div className="stage-view">
         <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} style={{ "--dark": 1 - light / 100 } as React.CSSProperties} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
+        <button type="button" className="realistic" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>
         <div className="zoom" role="group" aria-label="Zoom and tilt">
           {view === "board" && <button type="button" aria-pressed={live.above} onClick={() => railway.current?.lookFromAbove(!live.above)}>Top view</button>}
+          {view === "cab" && <button type="button" aria-pressed={interior} onClick={() => onLook({ interior: !interior })}>Interior</button>}
           <button type="button" aria-label="Zoom in" onClick={() => railway.current?.zoomBy(1.6)}>+</button>
           <button type="button" aria-label="Zoom out" disabled={live.zoom <= 1} onClick={() => railway.current?.zoomBy(1 / 1.6)}>−</button>
           {live.zoom > 1 && <button type="button" onClick={() => railway.current?.resetZoom()}>Reset</button>}
