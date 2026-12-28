@@ -253,3 +253,17 @@ main > section + section:not(.coast) { border-top: 1px solid var(--rule); }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Sharing the railway with other people */
+.together { width: min(26rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; border: 0; border-radius: .9rem; color: var(--ink); background: var(--page); box-shadow: 0 1rem 3rem #0006; }
+.together::backdrop { background: #0a182880; }
+.together > div { display: grid; gap: .9rem; padding: 1.25rem; } .together :is(h2, h3, p, ul) { margin: 0; } .together h2 { font-size: 1.5rem; } .together h3 { font-size: 1.1rem; }
+.together header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.together button { min-height: 2.75rem; padding: 0 1.1rem; font: inherit; font-weight: 700; color: var(--ink); background: var(--band); border: 0; border-radius: 99px; cursor: pointer; }
+.together button.main { color: var(--page); background: var(--ink); } .together button:disabled { opacity: .5; cursor: default; }
+.together form { display: grid; gap: .3rem; } .together form div { display: flex; gap: .5rem; }
+.together input { flex: 1; min-width: 0; min-height: 2.75rem; padding: 0 .8rem; font: 700 1.25rem/1 inherit; font-size: 1.25rem; letter-spacing: .12em; color: var(--ink); background: var(--page); border: 1px solid var(--soft); border-radius: .5rem; } .together input::placeholder { color: var(--soft); opacity: .6; }
+.together-code { padding: .5rem; text-align: center; font-size: clamp(2.2rem, 12vw, 3.2rem); font-weight: 700; line-height: 1.1; letter-spacing: .14em; text-indent: .14em; background: var(--band); border-radius: .6rem; user-select: all; }
+.together-send { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .5rem; } .together-note { min-height: 1.6em; color: var(--soft); overflow-wrap: anywhere; } .together-trouble { padding: .6rem .8rem; border-left: 3px solid var(--mark); background: var(--band); }
+.together ul { padding: 0; list-style: none; }
+.stage[data-bare="true"] .looks .here { display: none; }

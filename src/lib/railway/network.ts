@@ -104,6 +104,8 @@ export function nextSpeed(speed: number, throttle: number, dt: number, distanceT
 interface Step { id: string; dir: 1 | -1 }
 export type Waiting = "signal" | "gates" | "train" | "end" | null;
 
+const round = (v: number) => Math.round(v * 100) / 100;
+
 /** One train on the network. Its path is the sections under it, from tail to front. */
 export class Run {
   throttle = 0;
@@ -118,6 +120,8 @@ export class Run {
   needs: string[] = [];
   /** When it began waiting for another train, so that whoever has waited longest goes first. */
   since = Infinity;
+  /** Distance still to make up, forwards or back, to be where someone else sharing this railway has it. */
+  slip = 0;
   length: number;
   constructor(length: number) { this.length = length; }
   get tail() { return this.front - this.length; }
@@ -183,10 +187,45 @@ export class Network {
     for (const run of this.runs) {
       const way = Math.sign(run.speed) || Math.sign(run.throttle) || 1, [distance, reason] = this.look(run, way as 1 | -1);
       run.speed = way * nextSpeed(way * run.speed, way * run.throttle, dt, distance);
-      run.front += run.speed * dt;
+      run.front += this.makeUp(run, way, dt);
       this.settle(run, false);
       run.waiting = run.throttle && Math.abs(run.speed) < 0.2 && distance < 6 ? reason : null;
     }
+  }
+
+  /** How far to move now. A train that is out of step runs a little faster or slower, but never backwards. */
+  private makeUp(run: Run, way: number, dt: number) {
+    const step = run.speed * dt;
+    if (!run.slip) return step;
+    const wanted = run.slip * Math.min(1, dt * 1.6), extra = way > 0 ? Math.max(wanted, -step) : Math.min(wanted, -step);
+    run.slip = Math.abs(run.slip) < 0.02 ? 0 : run.slip - extra;
+    return step + extra;
+  }
+
+  /** Where the trains and points are now, for someone else's copy of this railway. */
+  snapshot() {
+    return { points: { ...this.points } as Record<string, number>, runs: this.runs.map((r) => ({ path: r.path.map(({ id, dir }) => [id, dir] as [string, number]), front: round(r.front), speed: round(r.speed) })) };
+  }
+
+  /** Falls in with a snapshot this many seconds old. Small differences are made up gently and large ones at once. False if it doesn't fit this layout. */
+  restore({ points, runs }: ReturnType<Network["snapshot"]>, age = 0) {
+    if (runs.length !== this.runs.length || runs.some((r) => !r.path.length || r.path.some(([id]) => !Object.hasOwn(this.roads, id)))) return false;
+    for (const id in this.points) if (points[id] === 0 || points[id] === 1) this.points[id] = points[id];
+    runs.forEach((theirs, i) => {
+      const run = this.runs[i], front = theirs.front + theirs.speed * age, path = theirs.path.map(([id, dir]) => ({ id, dir: dir as 1 | -1 }));
+      const upTo = (steps: Step[], n: number) => steps.slice(0, n).reduce((sum, s) => sum + this.roads[s.id].length, 0);
+      const shared = path.findIndex((s) => run.path.some((o) => o.id === s.id && o.dir === s.dir));
+      const mine = shared < 0 ? -1 : run.path.findIndex((o) => o.id === path[shared].id && o.dir === path[shared].dir);
+      const slip = shared < 0 ? Infinity : front - upTo(path, shared) - (run.front - upTo(run.path, mine));
+      run.speed = theirs.speed;
+      if (Math.abs(slip) < (Math.abs(theirs.speed) > 2 ? 14 : 1)) { run.slip = Math.abs(slip) < 0.2 ? 0 : slip; return; }
+      run.path = path;
+      run.front = front;
+      run.ahead = [];
+      run.slip = 0;
+      this.settle(run, true);
+    });
+    return true;
   }
 
   /** Whether a train is close enough to the crossing for its gates to be shut. */

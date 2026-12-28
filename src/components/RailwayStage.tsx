@@ -1,15 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Frame, Railway } from "@/lib/railway/engine";
 import { LAYOUTS, canPair, type LayoutId, type Seat, type TrainChoice, type View } from "@/lib/railway/layouts";
 import type { Option, Pt, Waiting } from "@/lib/railway/network";
 import type { Movement } from "@/lib/railway/traffic";
 import { usePreference, writePreference } from "@/lib/preferences";
+import { RoomLink } from "@/lib/room/client";
+import type { Controls } from "@/lib/room/protocol";
+import Together from "./Together";
 import { useNight, usePrefersLessMotion } from "@/lib/theme";
 
 const SOUND_KEY = "railway-sound";
 const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
+/** Trains that can really run here together, whatever was asked for. */
+function pick(layout: LayoutId, first: string, second: string | null) {
+  const { trains } = LAYOUTS[layout], a = trains.find((t) => t.id === first) ?? trains[0], b = trains.find((t) => t.id === second);
+  return b && canPair(layout, a, b) ? [a.id, b.id] : [a.id];
+}
 const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === points.length - 1).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
 const WAITING = { gates: "Waiting for the crossing gates", signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
@@ -24,6 +32,16 @@ export default function RailwayStage() {
   // Day and Night for the whole site set the light, until someone changes it here.
   const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
   const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night };
+  // People who share this railway through a room share its controls. How each of them looks at it stays their own.
+  const [room] = useState(() => new RoomLink());
+  const [meeting, setMeeting] = useState(false);
+  const { road, movement, people, magnets } = look;
+  useEffect(() => { room.offer({ layout, light: lighting.light, lamps: lighting.lamps, road, movement, people, magnets }); });
+  useEffect(() => room.listen((given) => {
+    if ("layout" in given) setLayout(given.layout as LayoutId);
+    if ("light" in given || "lamps" in given) setChosen((old) => ({ ...(old?.night === night ? old : { light: night ? 0 : 100, lamps: night }), ...only(given, "light", "lamps"), night }));
+    setLook((old) => ({ ...old, ...only(given, "road", "movement", "people", "magnets") }));
+  }), [room, night]);
   // Fills the window by itself, because iPhones only let videos go full screen. Elsewhere the browser's own bars go too.
   const [full, setFull] = useState(false);
   const fill = (on: boolean) => {
@@ -52,16 +70,21 @@ export default function RailwayStage() {
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
       <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} look={look} onLook={(change) => setLook({ ...look, ...change })}
-        full={full} onFull={fill} onLayout={setLayout} />
+        full={full} onFull={fill} onLayout={setLayout} room={room} onMeet={() => setMeeting(true)} />
+      <Together room={room} open={meeting} onOpen={setMeeting} />
     </>
   );
 }
 
-function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets }, onLook, full, onFull, onLayout }: {
+/** The controls with these names, out of a change. */
+const only = (given: Controls, ...names: string[]) => Object.fromEntries(names.filter((n) => n in given).map((n) => [n, given[n]]));
+
+function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic, interior, seat, bare, more, tools, road, movement, people, magnets }, onLook, full, onFull, onLayout, room, onMeet }: {
   layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void; look: Look; onLook: (change: Partial<Look>) => void;
-  full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void;
+  full: boolean; onFull: (on: boolean) => void; onLayout: (id: LayoutId) => void; room: RoomLink; onMeet: () => void;
 }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
+  const { phase, you, people: others } = useSyncExternalStore(room.watch, room.look, room.before), together = phase === "in" || phase === "back";
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
   const marks = useRef<SVGGElement>(null);
@@ -69,11 +92,12 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const engineSound = useRef<HTMLAudioElement | null>(null);
   const whistle = useRef<HTMLAudioElement | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
-  const [running, setRunning] = useState([trains[0].id]);
-  const [throttles, setThrottles] = useState([45, 45]);
+  // In a room, start from what the others have.
+  const [running, setRunning] = useState(() => pick(layout, room.value("train0", trains[0].id), room.value<string | null>("train1", null)));
+  const [throttles, setThrottles] = useState(() => [room.value<number>("power0", 45), room.value<number>("power1", 45)]);
   const [driving, setDriving] = useState(0);
-  const [clear, setClear] = useState(true);
-  const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
+  const [clear, setClear] = useState(() => room.value<boolean>("signal", true));
+  const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, room.value<number>(`lever.${l.id}`, 0) as Option])));
   const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; coaches: boolean[]; zoom: number; above: boolean }>({ points: levers, waiting: [], coaches: [true], zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
   const calm = usePrefersLessMotion();
@@ -83,8 +107,8 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   // Visitors who ask for less motion get parked trains until they open the controller themselves.
   const [moved, setMoved] = useState(false);
   const [roadMoved, setRoadMoved] = useState(false);
-  const traffic = calm && !roadMoved ? 0 : road, streets = layout !== "harbour";
-  const parked = calm && !moved, power = parked ? 0 : throttles[driving];
+  const traffic = calm && !roadMoved && !together ? 0 : road, streets = layout !== "harbour";
+  const parked = calm && !moved && !together, power = parked ? 0 : throttles[driving];
 
   useEffect(() => {
     let gone = false;
@@ -131,6 +155,25 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     r.setTraffic(traffic / 100, movement);
     Object.assign(r.shown, { people, magnets });
   }, [status, traffic, movement, people, magnets]);
+  // The room shares what each control is set to, and the engine where everything has got to.
+  useEffect(() => { room.offer({ train0: running[0], train1: running[1] ?? null, power0: throttles[0], power1: throttles[1], signal: clear, ...Object.fromEntries(plan.levers.map(({ id }) => [`lever.${id}`, levers[id]])) }); });
+  useEffect(() => { room.hold(driving); }, [room, driving]);
+  useEffect(() => {
+    if (status !== "ready") return;
+    room.attach(railway.current);
+    return () => room.attach(null);
+  }, [room, status]);
+  useEffect(() => room.listen((given) => {
+    // A new layout brings a new stage, which starts from what the room has.
+    if ("layout" in given && given.layout !== layout) return;
+    if ("train0" in given || "train1" in given) {
+      setRunning((old) => pick(layout, (given.train0 ?? old[0]) as string, ("train1" in given ? given.train1 : old[1] ?? null) as string | null));
+      if (given.train1 === null) setDriving(0);
+    }
+    if ("power0" in given || "power1" in given) setThrottles((old) => [Number(given.power0 ?? old[0]), Number(given.power1 ?? old[1])]);
+    if ("signal" in given) setClear(given.signal as boolean);
+    setLevers((old) => ({ ...old, ...Object.fromEntries(Object.keys(old).filter((id) => `lever.${id}` in given).map((id) => [id, given[`lever.${id}`] as Option])) }));
+  }), [room, layout]);
   useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
   // Building the detailed railway takes a moment, so say so before it starts.
   const [building, setBuilding] = useState(false);
@@ -150,9 +193,10 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
   const ended = live.waiting.map((w) => w === "end").join();
   useEffect(() => {
     if (!ended.includes("true")) return;
-    const t = setTimeout(() => setThrottles((old) => old.map((v, i) => (ended.split(",")[i] === "true" ? Math.max(-60, -v) : v))), 2500);
+    // In a room, one person's page does this for everybody.
+    const t = setTimeout(() => { if (room.leads) setThrottles((old) => old.map((v, i) => (ended.split(",")[i] === "true" ? Math.max(-60, -v) : v))); }, 2500);
     return () => clearTimeout(t);
-  }, [ended]);
+  }, [ended, room]);
 
   useEffect(() => {
     if (!sound || status !== "ready") return;
@@ -167,12 +211,14 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
     return () => { window.removeEventListener("pointerdown", play); a.pause(); engineSound.current = null; };
   }, [sound, status]);
 
-  const blow = () => {
+  const blow = () => { sing(); room.whistle(); };
+  useEffect(() => room.onWhistle(sing), [room]);
+  function sing() {
     whistle.current ??= new Audio("/sounds/whistle.mp3");
     whistle.current.volume = 0.45;
     whistle.current.currentTime = 0;
     whistle.current.play().catch(() => {});
-  };
+  }
   const drive = (value: number) => { setMoved(true); setThrottles((old) => old.map((v, i) => (i === driving ? (Math.abs(value) < 6 ? 0 : value) : v))); };
 
   const choice = (id: string) => trains.find((t) => t.id === id)!;
@@ -200,6 +246,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
           <button type="button" aria-pressed={full} onClick={() => onFull(!full)}>{full ? "Close" : "Full screen"}</button>
           {tools && <button type="button" aria-pressed={realistic} onClick={() => onLook({ realistic: !realistic })}>Realistic</button>}
           {(tools || full || bare) && <button type="button" className="bare" aria-label={bare ? "Show controls" : "Hide controls"} onClick={() => onLook({ bare: !bare })}>{bare ? "Show" : "Hide"}</button>}
+          {together && <button type="button" className="here" aria-label={`${others.length} driving together. Open the room`} onClick={onMeet}>{phase === "back" ? "Reconnecting" : `${others.length} here`}</button>}
         </div>
         {tools && <div className="zoom" role="group" aria-label="Zoom and tilt">
           {view === "board" && <button type="button" aria-pressed={live.above} onClick={() => railway.current?.lookFromAbove(!live.above)}>Top view</button>}
@@ -261,6 +308,7 @@ function Stage({ layout, lighting: { light, lamps }, onLight, look: { realistic,
           <button type="button" onClick={() => onLook({ people: !people })} aria-pressed={people}><b>People</b><span>{people ? "Moving" : streets ? "Off" : "Still"}</span></button>
           <button type="button" disabled={movement !== "magnet"} onClick={() => onLook({ magnets: !magnets })} aria-pressed={magnets && movement === "magnet"}><b>Magnet track</b><span>{magnets && movement === "magnet" ? "Shown" : "Hidden"}</span></button>
           {plan.levers.map(({ id, name, options }) => <button key={id} type="button" className="points" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
+          <button type="button" onClick={onMeet} aria-haspopup="dialog"><b>Drive together</b><span>{together ? `Driver ${you}` : "Off"}</span></button>
           <button type="button" className="more" aria-expanded={more} onClick={() => onLook({ more: !more })}>{more ? "Fewer" : "All controls"}</button>
           <button type="button" className="whistle" onClick={blow}>Whistle</button>
           <button type="button" className="stop" onClick={() => drive(power === 0 ? 45 : 0)}>{power === 0 ? "Start" : "Stop"}</button>

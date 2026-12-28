@@ -5,6 +5,7 @@ import type { Materials, Vehicle } from "./trains";
 import { CabInterior, SECOND_SEAT, cabKey, type CabStyle } from "./cab";
 import type { Realism } from "./realism";
 import { Traffic, type Movement } from "./traffic";
+import type { Snapshot } from "@/lib/room/protocol";
 import { createWorld, streetsOf, type World } from "./worlds";
 
 export interface Frame {
@@ -156,6 +157,15 @@ export class Railway {
 
   setLever(id: string, option: Option) { this.network.wanted[id] = option; }
   setSignal(clear: boolean) { this.network.signalClear = clear; }
+  /** Whether the railway is really running, and not asleep because nobody can see it. */
+  get awake() { return this.last > 0 && performance.now() - this.last < 1500; }
+  /** Where everything is, for the others who share this railway. */
+  snapshot(): Snapshot { return { layout: this.layout, trains: this.trains.map((t) => t.kind), ...this.network.snapshot(), ...this.traffic.snapshot() }; }
+  /** Falls in with a snapshot this many seconds old, if it is of the same trains on the same layout. */
+  restore(s: Snapshot, age: number) {
+    if (s.layout !== this.layout || s.trains.join() !== this.trains.map((t) => t.kind).join()) return;
+    if (this.network.restore(s, age)) this.traffic.restore(s, age);
+  }
   /** How fast cars and people go, from 0 to 1, and whether magnets pull them or they look after themselves. */
   setTraffic(throttle: number, movement: Movement) { this.traffic.throttle = throttle; this.traffic.movement = movement; }
   setThrottle(train: number, throttle: number) { const t = this.trains[train]; if (t) t.run.throttle = throttle; }
