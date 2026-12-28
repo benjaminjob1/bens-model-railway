@@ -100,6 +100,23 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       assert.equal(await page.evaluate(() => scrollY), scroll);
       assert.equal(await page.evaluate(() => visualViewport.scale), 1);
     }),
+    await check('Top view, and lighting that can be changed and follows Day and Night', async page => {
+      await ready(page);
+      const top = page.getByRole('button', { name: 'Top view' }), light = page.getByRole('slider', { name: 'Light' }), lamps = page.getByRole('button', { name: /Lamps/ });
+      await top.click();
+      await page.waitForFunction(() => document.querySelector('.zoom button').getAttribute('aria-pressed') === 'true');
+      await top.click();
+      await page.waitForFunction(() => document.querySelector('.zoom button').getAttribute('aria-pressed') === 'false');
+      assert.equal(await light.inputValue(), '100');
+      await light.fill('40');
+      await lamps.click();
+      await page.getByText('Plan B', { exact: true }).click();
+      await ready(page);
+      assert.equal(await light.inputValue(), '40', 'kept when the layout changes');
+      assert.match(await lamps.innerText(), /On/);
+      await page.getByRole('button', { name: 'Night' }).click();
+      assert.equal(await light.inputValue(), '0');
+    }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);
       await page.waitForTimeout(1000);
@@ -134,6 +151,23 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await back.click();
       await page.waitForFunction(() => { const r = document.querySelector('.guide-map').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, null, { timeout: 8000 });
       await back.waitFor({ state: 'hidden' });
+    }),
+    await check('On a phone lines can be picked out on the full map, with names, then read about', async page => {
+      await page.goto(URL + '/real-railways');
+      const map = page.locator('.guide-map');
+      await map.scrollIntoViewIfNeeded();
+      const before = await page.evaluate(() => scrollY);
+      await map.getByRole('link', { name: 'Helston branch' }).click();
+      assert.equal(await map.locator('.map-line[data-active="true"]').count(), 1);
+      assert.equal(await map.locator('.map-stop[data-on="true"] text').allTextContents().then(t => t.join()), 'Helston');
+      assert.ok(await map.getByText('Falmouth Docks').isVisible());
+      await map.locator('.map-line').filter({ has: page.locator('.map-hit') }).first().waitFor();
+      assert.ok(Math.abs(await page.evaluate(() => scrollY) - before) < 60, 'stays on the map');
+      await map.getByRole('button', { name: 'Read about the Helston branch' }).click();
+      await page.waitForFunction(() => Math.abs(document.getElementById('helston').getBoundingClientRect().top - 80) < 3, null, { timeout: 8000 });
+      await page.getByRole('button', { name: 'Back to the full map' }).click();
+      await page.waitForTimeout(1500);
+      assert.equal(await map.locator('nav a[aria-current]').innerText(), 'Helston branch');
     }),
     await check('Site works when browser storage is blocked', async page => {
       await page.getByRole('button', { name: 'Night' }).click();

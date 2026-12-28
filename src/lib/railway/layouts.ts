@@ -34,7 +34,7 @@ function loft(id: LoftPlanId, about: string, labels: Layout["diagram"]["labels"]
   return {
     plan, trains, name: `Plan ${id.toUpperCase()}`, title: "Drive the loft railway", about: `${about} ${WHITE}`,
     views: [["board", "Whole loft"], ["lineside", "From the hatch"], ["cab", "In the cab"]],
-    describe: `The loft in 3D with track plan ${id.toUpperCase()}: baseboards round the hatch, under a sloping roof. Drag sideways to turn it, pinch to zoom.`,
+    describe: `The loft in 3D with track plan ${id.toUpperCase()}: baseboards round the hatch, under a sloping roof. Drag to turn it, pinch to zoom, and drag two fingers up or down to tilt.`,
     diagram: {
       box: "-112 -101 224 202", scale: 0.8, signals: plan.posts.map(({ x, y }) => toScene(x, y)), labels: [["Hatch", 0, 6], ...labels],
       extra: [["gap", `M${gx0} ${gy0}H${gx1}V${gy1}H${gx0}Z`]],
@@ -54,7 +54,7 @@ export const LAYOUTS: Record<LayoutId, Layout> = {
     about: "An imagined layout, made up for this site. It is not a plan for the real one.",
     trains: [{ id: "steam", name: "Pannier tank and cream coaches" }, { id: "diesel", name: "Blue diesel and grey coaches" }],
     views: [["board", "Whole layout"], ["lineside", "By the viaduct"], ["cab", "In the cab"]],
-    describe: "An imagined model railway in 3D, with a harbour, a viaduct, a station and a tunnel. Drag sideways to turn it, pinch to zoom.",
+    describe: "An imagined model railway in 3D, with a harbour, a viaduct, a station and a tunnel. Drag to turn it, pinch to zoom, and drag two fingers up or down to tilt.",
     diagram: {
       box: "-150 -66 300 132", scale: 1, signals: [[SIGNAL_X, 62]],
       extra: [["tunnel", "M-92 -58H-146M-92 58H-146M-92 -42H-112M-92 42H-112"], ["viaduct", `M${VIADUCT.from} 43H${VIADUCT.to}M${VIADUCT.from} 57H${VIADUCT.to}`]],

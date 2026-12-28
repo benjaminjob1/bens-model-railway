@@ -8,11 +8,22 @@ export interface Frame {
   trains: { mph: number; waiting: Waiting; vehicles: Pt[] }[];
   points: Record<string, Option>;
   zoom: number;
+  /** Looking straight down. */
+  above: boolean;
 }
 
 interface Train { kind: string; vehicles: Vehicle[]; run: Run; ahead: THREE.Vector3; headlight: THREE.SpotLight; puffGap: number }
 
 export const MAX_ZOOM = 6;
+/** Camera heights as angles above the board: almost level, and all but straight down. */
+const LEVEL = 0.12, ABOVE = 1.55;
+
+/** Light through the evening: after dark, sunset, full day. */
+const LIGHT = [
+  { sun: 0x8fb2e8, strength: 1.35, from: [-90, 150, 130], sky: 0x4a6a9a, ground: 0x10181c, glow: 1.05 },
+  { sun: 0xffa860, strength: 2.1, from: [-170, 80, 90], sky: 0xc4a8ac, ground: 0x4c423c, glow: 1.15 },
+  { sun: 0xfff1d6, strength: 3.1, from: [-90, 150, 130], sky: 0xdcecf4, ground: 0x8a8a5c, glow: 1.7 },
+] as const;
 
 const WHITE = new THREE.Color(0xffffff);
 
@@ -30,8 +41,14 @@ export class Railway {
   private readonly observer: ResizeObserver;
   private readonly watcher: IntersectionObserver;
   private trains: Train[] = [];
-  private night = false;
+  private light = 1;
+  private lampsOn = false;
   private azimuth: number;
+  /** Where the view is turning to by itself, if anywhere. */
+  private turnTo: number | null = null;
+  private tilt = 0;
+  /** Null for the height that suits the shape of the screen. */
+  private tiltTo: number | null = null;
   private readonly fingers = new Map<number, { x: number; y: number }>();
   private pinch: { gap: number; angle: number } | null = null;
   private touched = false;
@@ -66,6 +83,7 @@ export class Railway {
     this.network = new Network(LAYOUTS[layout].plan);
     this.centre.set(...world.board.look);
     this.azimuth = world.board.turn;
+    this.tilt = world.board.tilt;
     this.scene.add(world.group, this.sky, this.sun, this.sun.target);
     this.scene.add(this.groundShadow());
 
@@ -101,7 +119,8 @@ export class Railway {
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(canvas);
     this.watcher = new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; this.wake(); });
-    this.watcher.observe(canvas);
+    // The controls count as in view too, so that they still work when the railway itself has just scrolled away.
+    this.watcher.observe(canvas.closest(".stage") ?? canvas);
     this.resize();
     this.wake();
   }
@@ -133,7 +152,7 @@ export class Railway {
       this.scene.add(headlight, headlight.target, ...vehicles.map((v) => v.group));
       return { kind: kinds[i], vehicles, run, ahead: new THREE.Vector3(1, 0, 0), headlight, puffGap: 0 };
     });
-    this.setNight(this.night);
+    this.setLight(this.light, this.lampsOn);
   }
 
   /** Moves in by this many times, or out for less than one. From the buttons, the view closes in on the train being driven. */
@@ -144,16 +163,35 @@ export class Railway {
   }
   resetZoom() { this.zoomTo = 1; }
 
-  setNight(night: boolean) {
-    this.night = night;
-    this.sun.color.set(night ? 0x8fb2e8 : 0xfff1d6);
-    this.sun.intensity = night ? 1.35 : 3.1;
-    this.sky.color.set(night ? 0x4a6a9a : 0xdcecf4);
-    this.sky.groundColor.set(night ? 0x10181c : 0x8a8a5c);
-    this.sky.intensity = night ? 1.05 : 1.7;
-    this.materials.glass.emissiveIntensity = night ? 1.5 : 0;
-    this.lamps.forEach((l) => { l.intensity = night ? l.userData.power : 0; });
-    this.trains.forEach((t) => { t.headlight.intensity = night ? this.world.headlight : 0; });
+  /** Looks straight down with the end wall at the top, or goes back to the usual angle. */
+  lookFromAbove(above: boolean) {
+    this.touched = true;
+    this.tiltTo = above ? ABOVE : null;
+    const whole = Math.PI * 2, turn = above ? 0 : this.world.board.turn;
+    this.turnTo = turn + Math.round((this.azimuth - turn) / whole) * whole;
+  }
+  private get usualTilt() { return this.camera.aspect < 0.95 ? this.world.board.portraitTilt : this.world.board.tilt; }
+  private turnBy(turn: number, tilt: number) {
+    this.turnTo = null;
+    this.azimuth += turn;
+    if (tilt) this.tilt = this.tiltTo = THREE.MathUtils.clamp(this.tilt + tilt, LEVEL, ABOVE);
+  }
+
+  /** Sets the light from 0, after dark, through sunset to 1, full day. The lamps and headlights are switched on their own. */
+  setLight(light: number, lampsOn: boolean) {
+    this.light = light;
+    this.lampsOn = lampsOn;
+    const low = light < 0.5 ? 0 : 1, t = light * 2 - low, a = LIGHT[low], b = LIGHT[low + 1], blend = (x: number, y: number) => THREE.MathUtils.lerp(x, y, t);
+    const tint = (out: THREE.Color, x: number, y: number) => out.set(x).lerp(new THREE.Color(y), t);
+    tint(this.sun.color, a.sun, b.sun);
+    tint(this.sky.color, a.sky, b.sky);
+    tint(this.sky.groundColor, a.ground, b.ground);
+    this.sun.intensity = blend(a.strength, b.strength);
+    this.sky.intensity = blend(a.glow, b.glow);
+    this.sun.position.set(blend(a.from[0], b.from[0]), blend(a.from[1], b.from[1]), blend(a.from[2], b.from[2]));
+    this.materials.glass.emissiveIntensity = lampsOn ? 1.5 : 0;
+    this.lamps.forEach((l) => { l.intensity = lampsOn ? l.userData.power : 0; });
+    this.trains.forEach((t) => { t.headlight.intensity = lampsOn ? this.world.headlight : 0; });
   }
 
   dispose() {
@@ -173,8 +211,9 @@ export class Railway {
     this.renderer.dispose();
   }
 
-  // From far off, a sideways drag turns the board, and up and down is left to the page so it can still scroll.
-  // Closer in, a drag slides the view. Two fingers zoom and turn at any time.
+  // From far off, a sideways drag turns the board. Up and down tilts it with a mouse, but a finger is left to the
+  // page so it can still scroll. Closer in, a drag slides the view, or turns it with Shift held.
+  // Two fingers zoom, turn and, moving up or down together, tilt at any time.
   private readonly onDown = (e: PointerEvent) => {
     this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pinch = this.spread();
@@ -190,12 +229,12 @@ export class Railway {
     if (now && this.pinch) {
       let turn = now.angle - this.pinch.angle;
       if (Math.abs(turn) > Math.PI) turn -= Math.sign(turn) * Math.PI * 2;
-      if (board) this.azimuth += turn;
-      this.zoomAt(now.gap / this.pinch.gap, this.middle());
-      if (board && this.zoom > 1) this.slide(before, this.middle());
+      const middle = this.middle();
+      if (board) this.turnBy(turn, ((middle.y - before.y) / this.canvas.clientHeight) * 2.4);
+      this.zoomAt(now.gap / this.pinch.gap, middle);
       this.pinch = now;
     } else if (board && this.zoom > 1 && !e.shiftKey) this.slide(from, to);
-    else this.azimuth -= ((to.x - from.x) / this.canvas.clientWidth) * 3.2;
+    else if (board) this.turnBy(-((to.x - from.x) / this.canvas.clientWidth) * 3.2, e.pointerType === "touch" ? 0 : ((to.y - from.y) / this.canvas.clientHeight) * 2.4);
   };
   private readonly onUp = (e: PointerEvent) => { this.fingers.delete(e.pointerId); this.pinch = this.spread(); };
   // A plain wheel scrolls the page. A trackpad pinch arrives as a wheel with Ctrl held.
@@ -285,7 +324,7 @@ export class Railway {
     });
 
     this.aim(dt);
-    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i] })), points: network.points, zoom: this.zoomTo });
+    this.onFrame({ trains: this.trains.map((t, i) => ({ mph: scaleMph(t.run.speed), waiting: t.run.waiting, vehicles: spots[i] })), points: network.points, zoom: this.zoomTo, above: (this.tiltTo ?? 0) > 1.45 });
   }
 
   private aim(dt: number) {
@@ -300,6 +339,9 @@ export class Railway {
     } else if (this.viewing === "lineside") {
       this.world.watch(cam, this.look, loco.position, cam.aspect < 0.95, dt);
     } else {
+      const ease = this.calm ? 1 : 1 - Math.exp(-dt * 5);
+      this.tilt += ((this.tiltTo ?? this.usualTilt) - this.tilt) * ease;
+      if (this.turnTo !== null) this.azimuth += (this.turnTo - this.azimuth) * ease;
       if (!this.touched && !this.calm && this.zoomTo === 1) this.azimuth = this.world.board.turn + Math.sin(performance.now() / 14000) * 0.12;
       if (this.following && this.zoom > 1) this.centre.lerp(loco.position, 1 - Math.exp(-dt * 5));
       this.frameBoard();
@@ -310,9 +352,12 @@ export class Railway {
   /** Points the camera at the whole board or, closer in, at the chosen part of it. */
   private frameBoard() {
     const { board } = this.world, cam = this.camera, portrait = cam.aspect < 0.95;
-    const width = portrait ? board.portraitWidth : board.width, tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), tilt = portrait ? board.portraitTilt : board.tilt;
-    const dist = Math.max(width / 2 / (tan * cam.aspect), board.height / 2 / tan) * 1.06 + board.back, whole = new THREE.Vector3(...board.look);
-    const from = new THREE.Vector3(Math.sin(this.azimuth) * Math.cos(tilt) * dist, Math.sin(tilt) * dist + 6, Math.cos(this.azimuth) * Math.cos(tilt) * dist).sub(whole);
+    const width = portrait ? board.portraitWidth : board.width, tan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
+    // Seen from above, the board shows its full depth, a little above the camera buttons.
+    const { tilt } = this, usual = Math.sin(this.usualTilt), rise = THREE.MathUtils.clamp((Math.sin(tilt) - usual) / (1 - usual), 0, 1);
+    const height = THREE.MathUtils.lerp(board.height, board.reach[1] * 2.45, rise), whole = new THREE.Vector3(...board.look).lerp(new THREE.Vector3(0, board.look[1], board.reach[1] * 0.17), rise);
+    const dist = Math.max(width / 2 / (tan * cam.aspect), height / 2 / tan) * 1.06 + board.back;
+    const from = new THREE.Vector3(Math.sin(this.azimuth) * Math.cos(tilt) * dist, Math.sin(tilt) * dist + 6, Math.cos(this.azimuth) * Math.cos(tilt) * dist).sub(new THREE.Vector3(0, whole.y, whole.z * (1 - rise)));
     // The nearer the view is to the whole board, the less it may wander from the middle.
     const free = 1 - 1 / this.zoom, clamp = THREE.MathUtils.clamp;
     this.centre.set(clamp(this.centre.x, -board.reach[0], board.reach[0]), clamp(this.centre.y, whole.y, this.world.railY), clamp(this.centre.z, -board.reach[1], board.reach[1]));

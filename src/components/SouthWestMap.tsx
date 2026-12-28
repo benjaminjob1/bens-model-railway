@@ -9,7 +9,7 @@ const py = (lat: number) => Math.round((NORTH - lat) * kLat * 10) / 10;
 
 const land = `M${COAST.split(" ").map((p) => { const [lon, lat] = p.split(",").map(Number); return `${px(lon)} ${py(lat)}`; }).join("L")}Z`;
 const route = (stops: Stop[]) => `M${stops.map((s) => `${px(s.at[1])} ${py(s.at[0])}`).join("L")}`;
-const offset = { n: [0, -14, "middle"], s: [4, 28, "start"], e: [13, 7, "start"], w: [-13, 7, "end"], bay: [2, 44, "start"] } as const;
+const offset = { n: [0, -14, "middle"], s: [4, 28, "start"], e: [13, 7, "start"], w: [-13, 7, "end"], bay: [2, 44, "start"], nw: [16, -14, "end"] } as const;
 
 // The line sits in the left part, clear of the button on the right.
 const STRIP = { width: 220, line: 148, height: 80, margin: 14 };

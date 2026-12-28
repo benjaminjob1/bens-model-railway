@@ -12,8 +12,14 @@ const CHOICES: LayoutId[] = ["a", "b", "c", "harbour"];
 const draw = (points: Pt[]) => `M${points.filter((_, i) => i % 4 === 0 || i === points.length - 1).map(([x, z]) => `${x.toFixed(1)} ${z.toFixed(1)}`).join("L")}`;
 const WAITING = { signal: "Held at the signal", train: "Waiting for the other train", end: "At the buffers, turning back" };
 
+interface Lighting { light: number; lamps: boolean }
+
 export default function RailwayStage() {
   const [layout, setLayout] = useState<LayoutId>("c");
+  const night = useNight();
+  // Day and Night for the whole site set the light, until someone changes it here.
+  const [chosen, setChosen] = useState<Lighting & { night: boolean }>();
+  const lighting = chosen?.night === night ? chosen : { light: night ? 0 : 100, lamps: night };
   return (
     <>
       <div className="hero-text wrap">
@@ -24,12 +30,12 @@ export default function RailwayStage() {
         {CHOICES.map((id) => <label key={id}><input type="radio" name="layout" checked={layout === id} onChange={() => setLayout(id)} /><span>{LAYOUTS[id].name}</span></label>)}
       </fieldset>
       {/* A new layout starts from a fresh stage, with everything back at its beginning. */}
-      <Stage key={layout} layout={layout} />
+      <Stage key={layout} layout={layout} lighting={lighting} onLight={(change) => setChosen({ ...lighting, ...change, night })} />
     </>
   );
 }
 
-function Stage({ layout }: { layout: LayoutId }) {
+function Stage({ layout, lighting: { light, lamps }, onLight }: { layout: LayoutId; lighting: Lighting; onLight: (change: Partial<Lighting>) => void }) {
   const { plan, trains, views, describe, about, diagram } = LAYOUTS[layout];
   const canvas = useRef<HTMLCanvasElement>(null);
   const railway = useRef<Railway | null>(null);
@@ -43,9 +49,9 @@ function Stage({ layout }: { layout: LayoutId }) {
   const [driving, setDriving] = useState(0);
   const [clear, setClear] = useState(true);
   const [levers, setLevers] = useState<Record<string, Option>>(() => Object.fromEntries(plan.levers.map((l) => [l.id, 0])));
-  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; zoom: number }>({ points: levers, waiting: [], zoom: 1 });
+  const [live, setLive] = useState<{ points: Record<string, Option>; waiting: Waiting[]; zoom: number; above: boolean }>({ points: levers, waiting: [], zoom: 1, above: false });
   const [view, setView] = useState<View>("board");
-  const night = useNight(), calm = usePrefersLessMotion();
+  const calm = usePrefersLessMotion();
   const sound = usePreference(SOUND_KEY) === "on";
   const current = useRef(0);
 
@@ -68,7 +74,7 @@ function Stage({ layout }: { layout: LayoutId }) {
       if (speedText.current && speedText.current.textContent !== mph) speedText.current.textContent = mph;
       if (engineSound.current) engineSound.current.volume = Math.min(0.35, Math.max(...f.trains.map((t) => t.mph)) / 160);
       const waiting = f.trains.map((t) => t.waiting);
-      setLive((old) => (JSON.stringify([old.points, old.waiting, old.zoom]) === JSON.stringify([f.points, waiting, f.zoom]) ? old : { points: { ...f.points }, waiting, zoom: f.zoom }));
+      setLive((old) => (JSON.stringify([old.points, old.waiting, old.zoom, old.above]) === JSON.stringify([f.points, waiting, f.zoom, f.above]) ? old : { points: { ...f.points }, waiting, zoom: f.zoom, above: f.above }));
     };
     import("@/lib/railway/engine").then(({ Railway }) => {
       if (gone || !canvas.current) return;
@@ -90,7 +96,7 @@ function Stage({ layout }: { layout: LayoutId }) {
     r.setView(view);
     r.calm = calm;
   }, [status, running, throttles, parked, driving, clear, levers, view, calm]);
-  useEffect(() => { if (status === "ready") railway.current?.setNight(night); }, [status, night]);
+  useEffect(() => { if (status === "ready") railway.current?.setLight(light / 100, lamps); }, [status, light, lamps]);
 
   // At the end of the line a train rests, then comes back the way it went.
   const ended = live.waiting.map((w) => w === "end").join();
@@ -138,9 +144,10 @@ function Stage({ layout }: { layout: LayoutId }) {
   return (
     <section className="stage" aria-label="Drive the railway">
       <div className="stage-view">
-        <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} />
+        <canvas ref={canvas} aria-label={describe} role="img" data-ready={status === "ready"} data-close={view === "board" && live.zoom > 1} style={{ "--dark": 1 - light / 100 } as React.CSSProperties} />
         {status === "failed" && <p className="stage-failed" role="status">The 3D railway needs WebGL, which this browser has turned off. The rest of the site works without it.</p>}
-        <div className="zoom" role="group" aria-label="Zoom">
+        <div className="zoom" role="group" aria-label="Zoom and tilt">
+          {view === "board" && <button type="button" aria-pressed={live.above} onClick={() => railway.current?.lookFromAbove(!live.above)}>Top view</button>}
           <button type="button" aria-label="Zoom in" onClick={() => railway.current?.zoomBy(1.6)}>+</button>
           <button type="button" aria-label="Zoom out" disabled={live.zoom <= 1} onClick={() => railway.current?.zoomBy(1 / 1.6)}>−</button>
           {live.zoom > 1 && <button type="button" onClick={() => railway.current?.resetZoom()}>Reset</button>}
@@ -182,9 +189,11 @@ function Stage({ layout }: { layout: LayoutId }) {
         </div>
 
         <div className="box-levers" data-many={plan.levers.length > 1}>
+          <label className="box-light"><span>Light</span><input type="range" min={0} max={100} step={1} value={light} aria-valuetext={light < 20 ? "Night" : light < 75 ? "Sunset" : "Day"} onChange={(e) => onLight({ light: Number(e.target.value) })} /></label>
           <button type="button" onClick={() => setClear(!clear)} aria-pressed={!clear}><b>{plan.signals.length > 1 ? "Signals" : "Signal"}</b><span data-tone={clear ? "clear" : "danger"}>{clear ? "Clear" : "Danger"}</span></button>
           <button type="button" onClick={() => writePreference(SOUND_KEY, sound ? "off" : "on")} aria-pressed={sound}><b>Sound</b><span>{sound ? "On" : "Off"}</span></button>
-          {plan.levers.map(({ id, name, options }) => <button key={id} type="button" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
+          <button type="button" onClick={() => onLight({ lamps: !lamps })} aria-pressed={lamps}><b>Lamps</b><span>{lamps ? "On" : "Off"}</span></button>
+          {plan.levers.map(({ id, name, options }) => <button key={id} type="button" className="points" onClick={() => setLevers({ ...levers, [id]: levers[id] ? 0 : 1 })}><b>{name}</b><span>{options[levers[id]]}</span></button>)}
           <button type="button" className="whistle" onClick={blow}>Whistle</button>
           <button type="button" className="stop" onClick={() => drive(power === 0 ? 45 : 0)}>{power === 0 ? "Start" : "Stop"}</button>
         </div>

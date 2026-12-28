@@ -1,6 +1,6 @@
 // Lines shown on the Real Railways page. Dates checked in December 2026 against the pages in `source`.
 
-export interface Stop { name: string; at: [lat: number, lon: number]; closed?: boolean; label?: "n" | "s" | "e" | "w" | "bay" }
+export interface Stop { name: string; at: [lat: number, lon: number]; closed?: boolean; label?: "n" | "s" | "e" | "w" | "bay" | "nw" }
 export interface Line {
   id: string;
   name: string;
@@ -68,7 +68,7 @@ export const LINES: Line[] = [
       ["1887", "The Great Western reaches Bodmin from the main line, and carries on to Boscarne Junction a year later."],
       ["1990", "Volunteers bring trains back between Bodmin General and Bodmin Parkway, and on to Boscarne Junction in 1996."],
     ],
-    stops: [{ name: "Bodmin Parkway", at: [50.4458, -4.6629] }, { name: "Bodmin General", at: [50.4665, -4.715], label: "n" }, { name: "Boscarne Junction", at: [50.474, -4.76] }],
+    stops: [{ name: "Bodmin Parkway", at: [50.4458, -4.6629] }, { name: "Bodmin General", at: [50.4665, -4.715], label: "nw" }, { name: "Boscarne Junction", at: [50.474, -4.76] }],
     source: wiki("Bodmin_and_Wenford_Railway"),
   },
   {
