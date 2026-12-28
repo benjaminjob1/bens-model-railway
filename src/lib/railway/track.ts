@@ -1,4 +1,4 @@
-// Plan of the layout in the 3D scene, in centimetres at true 00 size.
+// The imagined harbour layout and the driving rules, in centimetres at true 00 size.
 // x runs along the board, z towards the viewer. Kept free of three.js so it can be tested in Node.
 
 export type Pt = readonly [x: number, z: number];
@@ -75,12 +75,15 @@ export class Road {
   }
 }
 
-const shared = new Road(SHARED);
-const roads: Record<Platform, Road> = { 1: new Road(PLATFORM_ROADS[1]), 2: new Road(PLATFORM_ROADS[2]) };
+/** A circuit with two ways through the station, and any sidings. */
+export interface Plan { shared: Pt[]; roads: Record<Platform, Pt[]>; sidings: Pt[][]; signalAt: number }
 
 /** Distance round the circuit at which a train on the shared line meets the viaduct signal. */
 export const SIGNAL_X = 80;
 export const SIGNAL_AT = HALF_STRAIGHT - JUNCTION + Math.PI * RADIUS + (HALF_STRAIGHT - SIGNAL_X);
+
+/** The imagined harbour layout. Ben's own loft is in loft-plan.ts. */
+export const HARBOUR: Plan = { shared: SHARED, roads: PLATFORM_ROADS, sidings: [YARD], signalAt: SIGNAL_AT };
 
 /**
  * The circuit starts where the station ends, so every position on the shared line has the same
@@ -90,16 +93,22 @@ export const SIGNAL_AT = HALF_STRAIGHT - JUNCTION + Math.PI * RADIUS + (HALF_STR
 export class Circuit {
   platform: Platform = 1;
   wanted: Platform = 1;
-  get length() { return shared.length + roads[this.platform].length; }
+  private readonly shared: Road;
+  private readonly roads: Record<Platform, Road>;
+  constructor(plan: Plan) {
+    this.shared = new Road(plan.shared);
+    this.roads = { 1: new Road(plan.roads[1]), 2: new Road(plan.roads[2]) };
+  }
+  get length() { return this.shared.length + this.roads[this.platform].length; }
   wrap(d: number) { const l = this.length; return ((d % l) + l) % l; }
   locate(distance: number): Pt {
     const d = this.wrap(distance);
-    return d <= shared.length ? shared.locate(d) : roads[this.platform].locate(d - shared.length);
+    return d <= this.shared.length ? this.shared.locate(d) : this.roads[this.platform].locate(d - this.shared.length);
   }
   /** True when the whole train, from its front back to its tail, is clear of the station. */
   clearOfStation(front: number, trainLength: number) {
     const f = this.wrap(front);
-    return f <= shared.length && f - trainLength >= 0;
+    return f <= this.shared.length && f - trainLength >= 0;
   }
   /** Returns true when the points move. Like a real frame, they stay locked under a train. */
   trySetPoints(front: number, trainLength: number) {

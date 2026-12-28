@@ -46,6 +46,19 @@ const executablePath = process.env.CHROMIUM_PATH || ['/usr/bin/chromium', '/opt/
       await page.getByText('In the cab').click();
       assert.equal(await page.getByRole('radio', { name: 'In the cab' }).isChecked(), true);
     }),
+    await check('Every train can be picked, and the harbour layout opens and closes', async page => {
+      await ready(page);
+      const train = page.getByRole('combobox', { name: 'Train' });
+      const names = await train.locator('option').allInnerTexts();
+      assert.equal(names.length, 7);
+      for (const label of names) { await train.selectOption({ label }); await page.waitForTimeout(150); }
+      await page.getByRole('button', { name: 'Try the imagined harbour layout' }).click();
+      await ready(page);
+      assert.equal(await train.locator('option').count(), 2);
+      await page.getByRole('button', { name: 'Back to the loft' }).click();
+      await ready(page);
+      assert.equal(await train.inputValue(), 'pullman');
+    }),
     await check('Reduced motion starts with the train parked', async page => {
       await ready(page);
       await page.waitForTimeout(1000);

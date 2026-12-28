@@ -15,8 +15,8 @@ export class Kit {
   private readonly parts: THREE.BufferGeometry[] = [];
   private frame = new THREE.Matrix4();
 
-  /** Later shapes are placed relative to this position. */
-  at(place: Place = {}) { this.frame = matrixOf(place); return this; }
+  /** Later shapes are placed relative to this position. Several places nest, outermost first. */
+  at(...places: Place[]) { this.frame = places.reduce((m, p) => m.multiply(matrixOf(p)), new THREE.Matrix4()); return this; }
 
   add(source: THREE.BufferGeometry, colour: number, place: Place = {}) {
     const g = source.index ? source.toNonIndexed() : source.clone();
@@ -36,6 +36,10 @@ export class Kit {
   }
   tube(top: number, bottom: number, h: number, colour: number, p: Place = {}, sides = 14) {
     return this.add(new THREE.CylinderGeometry(top, bottom, h, sides).translate(0, h / 2, 0), colour, p);
+  }
+  /** A cylinder lying along x, centred on its place. */
+  lie(r: number, l: number, colour: number, p: Place = {}, sides = 18) {
+    return this.add(new THREE.CylinderGeometry(r, r, l, sides).rotateZ(Math.PI / 2), colour, p);
   }
   /** A pitched roof with its ridge along x. */
   roof(w: number, h: number, d: number, colour: number, p: Place = {}) {

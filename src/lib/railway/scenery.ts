@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { Kit, graniteTexture, sweep } from "./kit";
+import { Kit, graniteTexture, sweep, type Place } from "./kit";
 import { WATER_Y, creek, field, ground, groundColour, noise, onBoard, random, tunnelHill } from "./landscape";
 import { BOARD, PLATFORM_ROADS, SHARED, SIGNAL_X, TRACK_Y, TUNNEL_X, VIADUCT, YARD, distanceToMainLine, type Pt } from "./track";
 import { wagon, type Materials } from "./trains";
@@ -49,13 +49,12 @@ function fascia(material: THREE.Material) {
   return new THREE.Mesh(g, material);
 }
 
-function track(kit: Kit, scene: THREE.Group, paint: THREE.Material) {
-  const lines: Pt[][] = [SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD];
+export function layTrack(lines: Pt[][], railY: number, kit: Kit, scene: THREE.Group, paint: THREE.Material) {
   const sleepers: [number, number, number][] = [];
   lines.forEach((points, n) => {
-    kit.add(sweep(points, [[-2.7, -0.75], [-1.8, -0.05], [1.8, -0.05], [2.7, -0.75]], TRACK_Y - 0.36 + n * 0.012), 0x8d877b);
+    kit.add(sweep(points, [[-2.7, -0.75], [-1.8, -0.05], [1.8, -0.05], [2.7, -0.75]], railY - 0.36 + n * 0.012), 0x8d877b);
     for (const o of [-0.86, 0.86]) {
-      kit.add(sweep(points, [[o - 0.07, -0.12], [o - 0.07, 0.14], [o + 0.07, 0.14], [o + 0.07, -0.12]], TRACK_Y - 0.14), 0xa8a39a);
+      kit.add(sweep(points, [[o - 0.07, -0.12], [o - 0.07, 0.14], [o + 0.07, 0.14], [o + 0.07, -0.12]], railY - 0.14), 0xa8a39a);
     }
     let travelled = 0;
     for (let i = 1; i < points.length; i++) {
@@ -67,7 +66,7 @@ function track(kit: Kit, scene: THREE.Group, paint: THREE.Material) {
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.2, 3), paint, sleepers.length);
   const m = new THREE.Matrix4(), dark = new THREE.Color(0x4b4037);
   sleepers.forEach(([x, z, a], i) => {
-    mesh.setMatrixAt(i, m.makeRotationY(a).setPosition(x, TRACK_Y - 0.36, z));
+    mesh.setMatrixAt(i, m.makeRotationY(a).setPosition(x, railY - 0.36, z));
     mesh.setColorAt(i, dark);
   });
   mesh.receiveShadow = true;
@@ -231,10 +230,7 @@ function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => 
     const { edge } = field(x, z), gorse = noise(x * 0.16, z * 0.16) > 0.74 && rand() > 0.82;
     if (edge < 0.62 || gorse) spots[1].push({ x: x + rand() - 0.5, y: height(x, z), z: z + rand() - 0.5, s: 0.75 + rand() * 0.6, tint: gorse ? 2 : rand() });
   }
-  const tree = new Kit().tube(0.3, 0.45, 3.4, 0x8a7a62, {}, 6);
-  tree.add(new THREE.IcosahedronGeometry(2.7, 1), 0xffffff, { y: 5.2, scale: [1, 0.9, 1] })
-    .add(new THREE.IcosahedronGeometry(1.9, 1), 0xf0f0f0, { x: 1.7, y: 4.4, z: 0.7 })
-    .add(new THREE.IcosahedronGeometry(1.8, 1), 0xf0f0f0, { x: -1.5, y: 4.7, z: -0.8 });
+  const tree = treeModel();
   const bush = new Kit().add(new THREE.IcosahedronGeometry(0.95, 0), 0xffffff, { y: 0.4, scale: [1.15, 0.85, 1] });
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const greens = [new THREE.Color(0x4d7034), new THREE.Color(0x85994a)], yellow = new THREE.Color(0xf0bf22);
@@ -251,9 +247,32 @@ function plants(scene: THREE.Group, taken: (x: number, z: number, r: number) => 
   });
 }
 
-export interface Scenery { group: THREE.Group; signalArm: THREE.Object3D; signalLamp: THREE.MeshStandardMaterial }
+export interface Signal { group: THREE.Group; arm: THREE.Object3D; lamp: THREE.MeshStandardMaterial }
 
-export function buildScenery(m: Materials): Scenery {
+/** A lower-quadrant signal, for trains running towards -x before it is turned. */
+export function buildSignal(kit: Kit, paint: THREE.Material, place: Place): Signal {
+  kit.at(place).box(0.42, 13.5, 0.42, 0xf3efe2).tube(0.05, 0.3, 0.9, 0xb5281c, { y: 13.5 }, 8).at();
+  const group = new THREE.Group(), arm = new THREE.Group();
+  arm.add(new Kit().box(0.16, 1, 4, 0xc8321f, { y: -0.5, z: 2 }).box(0.18, 1, 0.5, 0xffffff, { y: -0.5, z: 3 }).mesh(paint));
+  arm.position.set(0.35, 11.8, 0);
+  const lamp = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xff2a12, emissiveIntensity: 2 });
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), lamp);
+  bulb.position.set(0.4, 11.8, -0.6);
+  group.add(arm, bulb);
+  group.position.set(place.x ?? 0, place.y ?? 0, place.z ?? 0);
+  group.rotation.y = place.turn ?? 0;
+  return { group, arm, lamp };
+}
+
+/** One tree about 6.5 cm tall in white, to be tinted by whoever plants it. */
+export function treeModel() {
+  return new Kit().tube(0.3, 0.45, 3.4, 0x8a7a62, {}, 6)
+    .add(new THREE.IcosahedronGeometry(2.7, 1), 0xffffff, { y: 5.2, scale: [1, 0.9, 1] })
+    .add(new THREE.IcosahedronGeometry(1.9, 1), 0xf0f0f0, { x: 1.7, y: 4.4, z: 0.7 })
+    .add(new THREE.IcosahedronGeometry(1.8, 1), 0xf0f0f0, { x: -1.5, y: 4.7, z: -0.8 });
+}
+
+export function buildScenery(m: Materials) {
   const group = new THREE.Group(), paint = new Kit(), glass = new Kit();
   const land = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
   const granite = new THREE.MeshStandardMaterial({ map: graniteTexture(), roughness: 0.95, side: THREE.DoubleSide });
@@ -266,7 +285,7 @@ export function buildScenery(m: Materials): Scenery {
   water.receiveShadow = true;
   group.add(water);
 
-  track(paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
+  layTrack([SHARED, PLATFORM_ROADS[1], PLATFORM_ROADS[2], YARD], TRACK_Y, paint, group, new THREE.MeshStandardMaterial({ roughness: 1 }));
   station(paint, glass);
   engineHouse(paint, glass);
   harbour(paint);
@@ -286,18 +305,9 @@ export function buildScenery(m: Materials): Scenery {
   // Telegraph poles beside the front line.
   for (const x of [-84, -64, -44, 96]) paint.tube(0.13, 0.18, 9, 0x5a4634, { x, y: ground(x, 57) - 0.5, z: 57 }, 6).box(0.2, 0.25, 2.4, 0x5a4634, { x, y: ground(x, 57) + 7.4, z: 57 });
 
-  // Lower-quadrant signal guarding the viaduct.
-  const signalY = TRACK_Y - 1;
-  paint.box(0.42, 13.5, 0.42, 0xf3efe2, { x: SIGNAL_X, y: signalY, z: 55.2 }).tube(0.05, 0.3, 0.9, 0xb5281c, { x: SIGNAL_X, y: signalY + 13.5, z: 55.2 }, 8);
-  const arm = new Kit().box(0.16, 1, 4, 0xc8321f, { y: -0.5, z: 2 }).box(0.18, 1, 0.5, 0xffffff, { y: -0.5, z: 3 });
-  const signalArm = new THREE.Group();
-  signalArm.add(arm.mesh(m.paint));
-  signalArm.position.set(SIGNAL_X + 0.35, signalY + 11.8, 55.2);
-  const signalLamp = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xff2a12, emissiveIntensity: 2 });
-  const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), signalLamp);
-  lamp.position.set(SIGNAL_X + 0.4, signalY + 11.8, 54.6);
-  group.add(signalArm, lamp, paint.mesh(m.paint), glass.mesh(m.glass, false));
+  const signal = buildSignal(paint, m.paint, { x: SIGNAL_X, y: TRACK_Y - 1, z: 55.2 });
+  group.add(signal.group, paint.mesh(m.paint), glass.mesh(m.glass, false));
 
   plants(group, taken);
-  return { group, signalArm, signalLamp };
+  return { group, signal };
 }

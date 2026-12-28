@@ -2,7 +2,10 @@
 
 The website for a 00 gauge model railway inspired by Cornwall and Devon. Built with Next.js and three.js.
 
-- `src/lib/railway/` is the 3D railway: `track.ts` holds the plan and the driving rules, `landscape.ts` the ground, `scenery.ts` and `trains.ts` the models, and `engine.ts` puts them on screen.
+- `src/lib/railway/` is the 3D railway: `track.ts` holds the driving rules and `engine.ts` puts a layout on screen.
+  - The loft: `loft-plan.ts` is the boards and track plan C in real millimetres, `loft.ts` the scene, `loft-trains.ts` Ben's trains.
+  - The imagined harbour: `track.ts` is its plan, `landscape.ts` the ground, `scenery.ts` and `trains.ts` the models.
+  - `layouts.ts` lists both for the control panel, and `worlds.ts` for the engine.
 - `src/lib/lines.ts` holds the real railways, with their dates and sources. The page and its map are both drawn from it.
 - `src/app/globals.css` holds all the colours, for day and night, at the top.
 

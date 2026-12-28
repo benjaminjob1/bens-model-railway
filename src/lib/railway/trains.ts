@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { Kit } from "./kit";
 
-export type TrainKind = "steam" | "diesel";
 export interface Vehicle { group: THREE.Group; length: number; /** Half the distance between bogies. */ reach: number }
 export interface Materials { paint: THREE.Material; glass: THREE.MeshStandardMaterial }
 
@@ -77,7 +76,7 @@ function blueDiesel(m: Materials) {
 }
 
 /** Locomotive first. The gaps between vehicles are part of each length. */
-export function buildTrain(kind: TrainKind, m: Materials): Vehicle[] {
+export function buildHarbourTrain(kind: string, m: Materials): Vehicle[] {
   if (kind === "diesel") {
     return [blueDiesel(m), ...[0, 1, 2].map((i) => coach(m, 0xc4cdd0, 0x1d4f79, 0x6d7376, 22, i === 2))];
   }
