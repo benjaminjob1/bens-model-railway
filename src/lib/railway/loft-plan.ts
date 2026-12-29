@@ -11,6 +11,7 @@ export const LOFT = {
 } as const;
 
 export const toScene = (x: number, y: number): Pt => [(LOFT.width / 2 - x) / 10, (y - LOFT.depth / 2) / 10];
+export const fromScene = (x: number, z: number): Pt => [LOFT.width / 2 - x * 10, z * 10 + LOFT.depth / 2];
 
 type Piece = ["straight", length: number] | ["left" | "right", radius: number, degrees: number];
 

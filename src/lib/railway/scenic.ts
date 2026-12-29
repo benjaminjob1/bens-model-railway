@@ -3,7 +3,7 @@ import type { Fine } from "./fine";
 import { Kit, type Place } from "./kit";
 import { noise, random } from "./landscape";
 import { PLAN, at, blades, boards, buffers, lamps, loftStreets, plant, roof, yard } from "./loft";
-import { BASE, LOFT, LOFT_PLANS, toScene, type ScenicId } from "./loft-plan";
+import { BASE, LOFT, LOFT_PLANS, fromScene, toScene, type ScenicId } from "./loft-plan";
 import { OUTLINES } from "./loft-sets";
 import { PLACES, USUAL_MIX, type Mix, type PlaceId } from "./mix";
 import { compose, outlineOf } from "./modular";
@@ -15,6 +15,7 @@ import { buildSignal, layTrack } from "./scenery";
 import { readGround, type Drawing } from "./scenic-data";
 import { SCENERY, building } from "./scenic-items";
 import { buildMoving, layRoads, strip } from "./streets";
+import { FLAT, HALF, HOLE, WALL, WING, from, mouthAt, mouthsOf, openMouths } from "./tunnel-mouths";
 import type { Materials } from "./trains";
 
 // The scenic plans: hills, water, bridges and tunnels round the track. Everything is a suggestion, inspired by real places.
@@ -22,9 +23,9 @@ import type { Materials } from "./trains";
 
 type P3 = [x: number, y: number, z: number];
 const PACKED = { d: sea, e: mountain, f: canal };
-const drawing = (id: ScenicId, mix: Mix): Drawing => { if (id === "g") return compose(mix); const { ground, ...rest } = PACKED[id]; return { ...rest, ground: readGround(ground) }; };
+const drawing = (id: ScenicId, mix: Mix): Drawing => { const track = LOFT_PLANS[id].track.flat().map(([x, z]) => fromScene(x, z)); if (id === "g") return openMouths(compose(mix), BASE[id], track); const { ground, ...rest } = PACKED[id]; return openMouths({ ...rest, ground: readGround(ground) }, BASE[id], track); };
 
-const [GX0, GY0, GX1, GY1] = LOFT.gap, QUARTER = Math.PI / 2, HALF = 28, SPRING = 50, WALL = 98;
+const [GX0, GY0, GX1, GY1] = LOFT.gap, QUARTER = Math.PI / 2, SPRING = 50;
 const STONE = 0xa89c86, GOLD = 0xc7a873, PALE = 0xd3cab6, CONCRETE = 0xb5b1a5, IRON = 0x4a5257, SOOT = 0x4b4640, FOAM = 0xe6f1f2, EARTH = 0x7a5c3e;
 const WATER: Record<string, number> = { sea: 0x2f7f96, loch: 0x2c5262, river: 0x4a7a72, canal: 0x3f6f66 };
 const LAND: Record<string, [colour: number, skin: "grass" | "stone" | "ballast"]> = {
@@ -63,6 +64,22 @@ class Faces {
   geometry() { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3)); return g; }
 }
 
+/** What is left of a flat shape once a hole is taken out. The sides of the hole are given as distances outside each. */
+function cutOut(shape: P3[], outside: (p: P3) => number[]): P3[][] {
+  const left: P3[][] = [];
+  for (let side = 0; side < 4 && shape.length; side++) {
+    const out: P3[] = [], rest: P3[] = [];
+    shape.forEach((p, i) => {
+      const q = shape[(i + 1) % shape.length], a = outside(p)[side], b = outside(q)[side];
+      (a > 0 ? out : rest).push(p);
+      if (a > 0 !== b > 0) { const t = a / (a - b), cut = p.map((v, k) => between(t, v, q[k])) as P3; out.push(cut); rest.push(cut); }
+    });
+    if (out.length > 2) left.push(out);
+    shape = rest.length > 2 ? rest : [];
+  }
+  return left;
+}
+
 class Land {
   readonly z: number[];
   readonly surface: number[];
@@ -98,19 +115,19 @@ class Land {
 
   mesh(material: THREE.Material, fine?: Fine) {
     const group = new THREE.Group(), parts = { grass: [], stone: [], ballast: [] } as Record<string, number[]>, colours = { grass: [], stone: [], ballast: [] } as Record<string, number[]>, normals = { grass: [], stone: [], ballast: [] } as Record<string, number[]>, colour = new THREE.Color(), grey = new THREE.Color();
-    const portals = this.d.tunnels.flatMap((t) => t.portals.map((p) => ({ ...p, c: Math.cos((p.heading * Math.PI) / 180), s: Math.sin((p.heading * Math.PI) / 180) })));
-    const { xs, ys } = this, top = this.base + WALL;
+    const mouths = mouthsOf(this.d);
+    const { xs, ys } = this;
     for (let i = 1; i < xs.length; i++) for (let j = 1; j < ys.length; j++) {
       const x0 = xs[i - 1], x1 = xs[i], y0 = ys[j - 1], y1 = ys[j], mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
       if (inGap(mx, my)) continue;
       const corners: P3[] = [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]];
       for (const p of corners) p[2] = this.height(p[0], p[1]);
-      // The hill starts above the mouth of a tunnel, not in front of it.
-      const mouth = portals.some(({ x, y, c, s }) => { const along = (mx - x) * c + (my - y) * s, across = Math.abs((my - y) * c - (mx - x) * s); return along > -22 && along < 26 && across < HALF + 6; });
-      if (mouth && Math.max(...corners.map((p) => p[2])) > this.base + 30) { if (Math.max(...corners.map((p) => p[2])) < top) continue; for (const p of corners) p[2] = Math.max(p[2], top - 4); }
       const [, skin] = LAND[this.kind(mx, my)] ?? LAND.grass;
-      for (const n of [0, 1, 2, 0, 2, 3]) {
-        const [x, y, z] = corners[n], [sx, sz] = toScene(x, y);
+      let pieces: P3[][] = [[corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]];
+      // The openings are cut out exactly, whichever way the track runs.
+      for (const m of mouths) if (Math.hypot(mx - m.x, my - m.y) < 60) pieces = pieces.flatMap((p) => cutOut(p, ([x, y]) => { const [u, v] = from(m, x, y); return [HOLE[0] - u, u - HOLE[1], -HALF - v, v - HALF]; }));
+      for (const [x, y, z] of pieces.flatMap((p) => p.slice(2).flatMap((c, n) => [p[0], p[n + 1], c]))) {
+        const [sx, sz] = toScene(x, y);
         parts[skin].push(sx, z / 10, sz);
         const dx = (this.height(x + 8, y) - this.height(x - 8, y)) / 16, dy = (this.height(x, y + 8) - this.height(x, y - 8)) / 16, l = Math.hypot(dx, dy, 1), kind = this.kind(x, y), slope = Math.hypot(dx, dy);
         // The scene looks back from the end wall, so both ways across it are turned round.
@@ -225,18 +242,39 @@ function bridges(k: Kit, land: Land, d: Drawing, fine?: Fine) {
   }
 }
 
-function tunnels(k: Kit, d: Drawing, base: number, fine?: Fine) {
+function tunnels(k: Kit, land: Land, d: Drawing, base: number, fine?: Fine) {
+  const mouths = mouthsOf(d);
   const arch: [number, number][] = [[-HALF, 0], ...Array.from({ length: 13 }, (_, i): [number, number] => { const a = Math.PI - (Math.PI * i) / 12; return [Math.cos(a) * HALF, SPRING + Math.sin(a) * HALF]; }), [HALF, 0]];
   for (const { lines, portals } of d.tunnels) {
     if (fine) fine.as(k, "brick");
-    for (const line of lines) k.add(along(walk(line, 12).points, arch.map(([o, h]) => [o, base + h])), SOOT).add(along(walk(line, 12).points, [[-HALF, base - 0.5], [HALF, base - 0.5]]), 0x5d574c);
+    for (const line of lines) k.add(along(walk(line, 12).points, arch.map(([o, h]) => [o * 1.02, base + h * 1.01])), SOOT).add(along(walk(line, 12).points, [[-HALF, base - 0.5], [HALF, base - 0.5]]), 0x5d574c);
     if (fine) fine.as(k, "stone");
     for (const { x, y, heading } of portals) {
       const half = 33.4, face = new THREE.Shape([[-half, -4], [-HALF, -4], ...arch.slice(1, -1), [HALF, -4], [half, -4], [half, WALL], [-half, WALL]].map(([a, b]) => new THREE.Vector2(a, b)));
       // Local x runs into the hill.
       k.at(PLAN, at(x, y, (heading * Math.PI) / 180, base)).add(new THREE.ExtrudeGeometry(face, { depth: 24, bevelEnabled: false }).rotateY(QUARTER), STONE, { x: -6 }).box(30, 5, half * 2 + 4, PALE, { x: 6, y: WALL });
       for (const [a, b] of arch.slice(1, -1).filter((_, i) => i % 2 === 0)) { const turn = Math.atan2(b - SPRING, a); k.box(3, 11, 7, PALE, { x: -7, y: SPRING + Math.sin(turn) * (HALF + 1), z: -Math.cos(turn) * (HALF + 1), tilt: turn - QUARTER }); }
-      k.at(PLAN);
+      k.box(HOLE[1] - HOLE[0], 1, HALF * 2, 0x5d574c, { x: (HOLE[0] + HOLE[1]) / 2, y: -1.5 }).at(PLAN);
+      // A wing on each side holds the hill back, as far as the hill stands above the cutting.
+      const c = Math.cos((heading * Math.PI) / 180), s = Math.sin((heading * Math.PI) / 180), spot = (u: number, v: number): [number, number] => [x + c * u - s * v, y + s * u + c * v];
+      for (const side of [-1, 1]) {
+        const top = (v: number) => Math.min(base + WALL + 5, land.height(...spot(HOLE[1], v * side)) + 5), before = (v: number) => land.height(...spot(-14, v * side)), foot = base - 4;
+        // It ends where it would stand no higher than the ground, or where the land belongs to the opening next door.
+        let end = half;
+        while (end < FLAT + WING && top(end) > base + 7 && top(end) > before(end)) { const near = mouthAt(mouths, ...spot(6, (end + 6) * side)); if (near && Math.hypot(near.mouth.x - x, near.mouth.y - y) > 1) break; end += 6; }
+        if (end === half) continue;
+        const f = new Faces(), cap = new Faces(), p = (u: number, v: number, z: number): P3 => [...onBoards(...spot(u, v * side)), z], line = [half];
+        // As few pieces as the slope of the top allows.
+        for (let v = half + 6; v <= end; v += 6) if (v === end || Math.abs(top(v + 6) - 2 * top(v) + top(v - 6)) > 0.5) line.push(v);
+        for (let n = 1; n < line.length; n++) {
+          const [v, w] = [line[n - 1], line[n]], [a, b] = [top(v), top(w)];
+          f.quad(p(-6, v, foot), p(-6, w, foot), p(-6, w, b), p(-6, v, a)).quad(p(18, v, foot), p(18, w, foot), p(18, w, b), p(18, v, a));
+          cap.quad(p(-8, v, a), p(-8, w, b), p(20, w, b), p(20, v, a)).quad(p(-8, v, a - 4), p(-8, w, b - 4), p(-8, w, b), p(-8, v, a));
+        }
+        const last = top(end);
+        f.quad(p(-6, end, foot), p(18, end, foot), p(18, end, last), p(-6, end, last)); cap.quad(p(-8, end, last - 4), p(20, end, last - 4), p(20, end, last), p(-8, end, last));
+        k.add(f.geometry(), STONE).add(cap.geometry(), PALE);
+      }
     }
   }
 }
@@ -318,7 +356,7 @@ export function buildScenic(id: ScenicId, m: Materials, mix: Mix = USUAL_MIX) {
   if (fine) fine.as(wet, "water");
   land.waters(wet);
   bridges(paint, land, d, fine);
-  tunnels(paint, d, base, fine);
+  tunnels(paint, land, d, base, fine);
   canals(paint, wet, land, d, fine);
   if (fine) fine.as(paint, "stone");
   for (const { from, to, top, foot, thick } of d.walls) {

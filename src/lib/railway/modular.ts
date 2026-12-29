@@ -1,6 +1,6 @@
-import { PLACES, sectionAt, type Mix, type PlaceId } from "./mix";
-import data from "./modular.json";
-import { readGround, type Drawing } from "./scenic-data";
+import { PLACES, sectionAt, type Mix, type PlaceId } from "./mix.ts";
+import data from "./modular.json" with { type: "json" };
+import { readGround, type Drawing } from "./scenic-data.ts";
 
 // Puts scenery sections together with the part of the loft that stays put. All sections meet the next with the track in the same place and at the same height.
 

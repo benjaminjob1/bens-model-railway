@@ -2,9 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Network, Road, nextSpeed, scaleMph } from "../src/lib/railway/network.ts";
 import { HARBOUR } from "../src/lib/railway/track.ts";
-import { LOFT, LOFT_PLANS, toScene } from "../src/lib/railway/loft-plan.ts";
+import { BASE, LOFT, LOFT_PLANS, fromScene, toScene } from "../src/lib/railway/loft-plan.ts";
 import { OUTLINES, SETTINGS, walksOf } from "../src/lib/railway/loft-sets.ts";
 import { MIXES, PLACES, SECTIONS, USUAL_MIX, isMix, putIn, sectionAt } from "../src/lib/railway/mix.ts";
+import { compose } from "../src/lib/railway/modular.ts";
+import { readGround } from "../src/lib/railway/scenic-data.ts";
+import { HALF, WALL, mouthsOf, openMouths } from "../src/lib/railway/tunnel-mouths.ts";
+import beach from "../src/lib/railway/scenic-d.json" with { type: "json" };
+import mountain from "../src/lib/railway/scenic-e.json" with { type: "json" };
+import canal from "../src/lib/railway/scenic-f.json" with { type: "json" };
 import { Traffic, rounded } from "../src/lib/railway/traffic.ts";
 import { clockText, hourFor, hoursPassed, skyAt } from "../src/lib/railway/clock.ts";
 import { PLANES, THROW, coverage, lens, meets, ray, seen } from "../src/lib/railway/projector-plan.ts";
@@ -251,4 +257,27 @@ test("Swapping a section keeps every place filled with something that fits", () 
   let mix = USUAL_MIX;
   for (const place of PLACES) for (const s of SECTIONS.filter((q) => q.kind === place.kind)) { mix = putIn(mix, place.id, s.id); assert.ok(isMix(mix), mix); assert.equal(sectionAt(mix, place.id), s.id); }
   for (const bad of ["", "beach", "beach.beach.headland.mountain.village", "river_viaduct.beach.headland.headland.village", 3, null]) assert.equal(isMix(bad), false);
+});
+
+test("no hill covers the track or a tunnel mouth, on any scenic plan or mix, and every tunnel is covered", () => {
+  let mixes = [[]];
+  for (const { kind } of PLACES) mixes = mixes.flatMap((m) => SECTIONS.filter((s) => s.kind === kind && !m.includes(s.id)).map((s) => [...m, s.id]));
+  assert.equal(mixes.length, 72);
+  const plans = [["d", beach], ["e", mountain], ["f", canal]].map(([id, { ground, ...rest }]) => [id, id, { ...rest, ground: readGround(ground) }]);
+  for (const m of mixes) plans.push(["g", m.join("."), compose(m.join("."))]);
+  const track = Object.fromEntries("defg".split("").map((id) => [id, LOFT_PLANS[id].track.flat().map(([x, z]) => fromScene(x, z))]));
+  for (const [id, name, drawn] of plans) {
+    const d = openMouths(drawn, BASE[id], track[id]), { z, cols, rows, step } = d.ground, inside = d.tunnels.flatMap((t) => t.lines.flat());
+    const height = (x, y) => z[Math.min(rows - 1, Math.max(0, Math.round(y / step))) * cols + Math.min(cols - 1, Math.max(0, Math.round(x / step)))] - BASE[id];
+    for (const [x, y] of track[id]) {
+      if (inside.some(([a, b]) => Math.hypot(a - x, b - y) < 14)) continue;
+      for (const [u, v] of [[0, 0], [16, 0], [-16, 0], [0, 16], [0, -16]]) assert.ok(height(x + u, y + v) < 3, `${name}: land ${height(x + u, y + v)} above the track at ${Math.round(x)}, ${Math.round(y)}`);
+    }
+    for (const { x, y, c, s } of mouthsOf(d)) {
+      for (const v of [-HALF + 4, 0, HALF - 4]) {
+        assert.ok(height(x - 12 * c - v * s, y - 12 * s + v * c) < 3, `${name}: the mouth at ${x}, ${y} is blocked`);
+        for (let u = 24; u < 100; u += 10) assert.ok(height(x + u * c - v * s, y + u * s + v * c) > WALL - 4, `${name}: the tunnel shows at ${x}, ${y}`);
+      }
+    }
+  }
 });
